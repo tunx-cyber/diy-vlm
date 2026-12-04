@@ -24,7 +24,7 @@ from torch.utils.data import DataLoader
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from data.make_dataset import PretrainDataset, SFTDataset, collate_fn
-from model.model import VisionModel
+from model.model import VisionModel, TextModel
 from model.template import IMAGE_PAD_TOKEN
 from model.tokenizer import tokenizer
 from train.utils import (count_parameters, get_lr, load_checkpoint, pick_device,
@@ -36,6 +36,7 @@ def parse_args(argv=None):
     # 数据
     parser.add_argument("--data-path", default="train.jsonl", help="jsonl 数据集路径")
     parser.add_argument("--train-type", default="pretrain", choices=("pretrain", "sft"))
+    parser.add_argument("--model-type", default="text", choices=("text", "vision"))
     parser.add_argument("--max-len", type=int, default=512, help="单条样本最大 token 数")
     parser.add_argument("--num-workers", type=int, default=0, help="DataLoader 进程数")
     # batch / 训练
@@ -69,7 +70,7 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def build_model(args) -> VisionModel:
+def build_vision_model(args) -> VisionModel:
     return VisionModel(
         vision_model_path=args.vision_model_path,
         image_token_id=tokenizer.convert_tokens_to_ids(IMAGE_PAD_TOKEN),
@@ -83,6 +84,25 @@ def build_model(args) -> VisionModel:
         rope_base=args.rope_base,
     )
 
+def build_text_model(args) -> TextModel:
+    model =  TextModel(
+        layers=args.layers,
+        vocab_size=len(tokenizer),      # 必须用 len()，见 model/tokenizer.py
+        kv_heads=args.kv_heads,
+        attn_heads=args.attn_heads,
+        hidden_dim=args.hidden_dim,
+        intermediate_dim=args.intermediate_dim,
+        max_position_embeddings=args.max_position_embeddings,
+        rope_base=args.rope_base,
+    )
+    model.image_config = None
+    return model
+
+def build_model(args):
+    if args.model_type == "text":
+        return build_text_model(args)
+    elif args.model_type == "vision":
+        return build_vision_model(args)
 
 def build_dataset(args, image_config):
     if args.train_type == "pretrain":
