@@ -8,6 +8,22 @@ os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
 import sys
 from datasets import load_dataset
 
+baai_dataset_names=[
+    # "BAAI/IndustryCorpus2_artificial_intelligence_machine_learning",
+    "BAAI/IndustryCorpus2_mathematics_statistics",
+    "BAAI/IndustryCorpus2_computer_communication",
+    "BAAI/IndustryCorpus2_subject_education_education",
+    "BAAI/IndustryCorpus2_literature_emotion",
+    "BAAI/IndustryCorpus2_technology_scientific_research",
+    "BAAI/IndustryCorpus2_finance_economics",
+    "BAAI/IndustryCorpus2_computer_programming_code",
+]
+
+openbmb_dataset_names = [
+    "openbmb/Trident-Train",
+    "openbmb/Ultra-FineWeb-L3"
+] # TODO
+
 def dl_ds(
         text_output_path="pretrain_text.jsonl",
         vision_output_path="sft_vision.jsonl"
@@ -120,3 +136,22 @@ def post_process(sft_path="sft_vision.jsonl", out_path="sft_process.jsonl", img_
             wf.write(json.dumps({"messages": messages}, ensure_ascii=False) + "\n")
             total += 1
     print(f"post_process 完成: {sft_path} -> {out_path} 共 {total} 条")
+
+def dl_baai_ds(text_output_path="baai_data.jsonl"):
+    CACHE_DIR = "hf_data/"
+    limit = 100000
+    for ds_name in baai_dataset_names:
+        ds = load_dataset(ds_name, streaming=True, cache_dir=CACHE_DIR, split="train")
+        with open(text_output_path, "a", encoding="utf-8") as f:
+            for i, item in enumerate(ds):
+                if (i+1) % 500==0:
+                    print(f"{ds_name}: {i+1}/{limit}")
+                f.write(
+                        json.dumps(
+                            {"messages": [{"role": "assistant", "content": f"{item['text']}"}]},
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+                if i > limit:
+                    break
