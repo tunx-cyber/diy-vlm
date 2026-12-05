@@ -16,28 +16,154 @@ class RMSNorm(torch.nn.Module):
         return (self.weight*self.norm(x.float())).type_as(x)
 
 def precompute_freqs_cis(
-        dim: int, 
-        end: int = int(32*1024), 
-        rope_base: float = 1e6, 
+        dim: int,
+        end: int = int(32 * 1024),
+        rope_base: float = 1e6,
         rope_scaling: dict = None):
+    """
+    预计算 RoPE 的 cos/sin 表。
+
+    参数:
+        dim: RoPE 的维度，通常等于 head_dim，必须是偶数。
+        end: 最大序列长度，即位置索引范围 [0, end)。
+        rope_base: RoPE 的 base，常见为 10000 或 1e6。
+        rope_scaling: 可选的 YaRN/RoPE 缩放配置。
+
+    返回:
+        freqs_cos: shape [end, dim]
+        freqs_sin: shape [end, dim]
+    """
+
+    # RoPE 会把维度两两配对，因此 dim 必须是偶数。
+    # 如果 dim 是奇数，下面 cat([cos, cos]) 得到的列数和 head_dim 对不上。
     if dim % 2 != 0:
-        # 下面 cat([cos, cos]) 会得到 dim-1 列，和 head_dim 对不上
         raise ValueError(f"RoPE 的 dim 必须是偶数，收到 {dim}")
+
+    # 计算基础频率:
+    # freqs[j] = 1 / base^(2j / dim)
+    # 这里 arange(0, dim, 2) 取偶数维索引，再除以 dim，得到每个频率组的指数。
+    # 结果形状为 [dim // 2]。
+    freqs = 1.0 / (rope_base ** (torch.arange(0, dim, 2)[: (dim // 2)].float() / dim))
+
+    # attention 缩放因子，默认不缩放；YaRN 配置中可能使用。
+    attn_factor = 1.0
+
+    # 如果启用 RoPE scaling，这里实现类似 YaRN 的频率插值/缩放：
+    # f'(i) = f(i) * ((1 - gamma) + gamma / factor)
+    # 其中 gamma 由 ramp 控制，使不同频率维度的缩放程度平滑过渡。
     if rope_scaling:
-        # 以前这个参数收了就丢掉，静默失效比直接报错更难查
-        raise NotImplementedError("rope_scaling 还没有实现，请保持 None")
-    freqs = 1.0 / (rope_base**(torch.arange(0,dim,2).float()/dim))
-    t = torch.arange(end,device=freqs.device)
+        # 读取缩放配置。
+        # origin_max_pos_embeddings: 原始训练时的最大位置长度。
+        # factor: 缩放因子，例如把上下文从 2048 扩展到 16 倍。
+        # beta_fast / beta_slow: 控制高频和低频部分的边界。
+        # attn_factor: 对 cos/sin 额外乘的缩放因子。
+        orig_max, factor, beta_fast, beta_slow, attn_factor = (
+            rope_scaling.get("origin_max_pos_embeddings", 2048),
+            rope_scaling.get("factor", 16),
+            rope_scaling.get("beta_fast", 32.0),
+            rope_scaling.get("beta_slow", 1.0),
+            rope_scaling.get("attn_factor", 1.0)
+        )
+
+        # 只有目标长度超过原始最大长度时，才需要做位置缩放。
+        if end / orig_max > 1.0:
+            # 根据 beta 反推对应的频率维度索引。
+            # 用于确定哪些维度属于“高频区/低频区”，从而做平滑 ramp。
+            inv_dim = lambda b: (
+                dim * math.log(orig_max / (b * 2 * math.pi))
+            ) / (2 * math.log(rope_base))
+
+            # low/high 是 ramp 的起止索引：
+            # low 之前 ramp=0，保持原频率；
+            # high 之后 ramp=1，频率被缩放；
+            # low 到 high 之间线性过渡。
+            low, high = (
+                max(math.floor(inv_dim(beta_fast)), 0),
+                min(math.ceil(inv_dim(beta_slow)), dim // 2 - 1)
+            )
+
+            # 生成 0 到 1 的 ramp。
+            # max(high - low, 0.001) 防止 high == low 时除零。
+            ramp = torch.clamp(
+                (torch.arange(dim // 2, device=freqs.device).float() - low)
+                / max(high - low, 0.001),
+                0,
+                1
+            )
+
+            # ramp=0 的维度保持原频率；
+            # ramp=1 的维度变为 freqs / factor；
+            # 中间维度平滑插值。
+            freqs = freqs * (1 - ramp + ramp / factor)
+
+    # 位置索引 t = [0, 1, 2, ..., end-1]，形状 [end]。
+    t = torch.arange(end, device=freqs.device)
+
+    # 计算每个位置和每个频率维度的角度:
+    # freqs[i, j] = t[i] * freqs[j]
+    # 结果形状为 [end, dim // 2]。
     freqs = torch.outer(t, freqs).float()
-    freqs_cos = torch.cat([torch.cos(freqs),torch.cos(freqs)],dim=-1)
-    freqs_sin = torch.cat([torch.sin(freqs),torch.sin(freqs)],dim=-1)
+
+    # 为了让后面 rotate_half 能按前后两半配对，
+    # 这里把 cos(freqs) 复制一份拼接到最后一维:
+    # [cosθ_0, ..., cosθ_{d/2-1}, cosθ_0, ..., cosθ_{d/2-1}]
+    # 形状从 [end, dim//2] 变成 [end, dim]。
+    freqs_cos = torch.cat([torch.cos(freqs), torch.cos(freqs)], dim=-1) * attn_factor
+
+    # sin 表同理，形状 [end, dim]。
+    freqs_sin = torch.cat([torch.sin(freqs), torch.sin(freqs)], dim=-1) * attn_factor
+
     return freqs_cos, freqs_sin
 
+
 def apply_rope_emb(q, k, cos, sin, unzqueeze_dim=1):
+    """
+    将 RoPE 应用到 q 和 k 上。
+
+    参数:
+        q, k: 一般形状为 [batch, seq, heads, head_dim]。
+        cos, sin: precompute_freqs_cis 返回的 cos/sin 表，形状 [seq, head_dim]。
+        unzqueeze_dim: 在 cos/sin 上插入维度的位置，使其能广播到 q/k 的形状。
+                       默认 1，对应 q/k 为 [batch, seq, heads, head_dim] 的情况。
+    """
+
     def rotate_half(x: torch.Tensor):
-        return torch.cat((-x[..., x.shape[-1] // 2:],x[..., : x.shape[-1] // 2]), dim=-1)
+        """
+        RoPE 的旋转辅助函数：
+        将最后一维分成前后两半:
+            x = [x1, x2]
+        返回:
+            [-x2, x1]
+
+        例如:
+            (1, 2, 3, 4) -> (3, 4, -1, -2)
+        注意这里代码实际是:
+            cat((-后半, 前半), dim=-1)
+        即 [x1, x2] -> [-x2, x1]。
+        """
+        return torch.cat((
+                -x[..., x.shape[-1] // 2:],   # 后半部分取负: -x2
+                x[..., : x.shape[-1] // 2]    # 前半部分: x1
+            ),
+            dim=-1
+        )
+
+    # RoPE 旋转公式:
+    # qx' = cos(theta) * qx - sin(theta) * qy
+    # qy' = sin(theta) * qx + cos(theta) * qy
+    #
+    # 用 rotate_half 的写法等价于:
+    # q_embed = q * cos + rotate_half(q) * sin
+    # [x', y'] = [x*cos, y*cos] + [-y*sin, x*cos]
+    #
+    # cos/sin 原本形状是 [seq, dim]，
+    # unsqueeze(unzqueeze_dim) 后变成 [seq, 1, dim]，
+    # 这样可以按 head 维广播到 q 的 [batch, seq, heads, dim]。
     q_embed = ((q * cos.unsqueeze(unzqueeze_dim)) + (rotate_half(q) * sin.unsqueeze(unzqueeze_dim))).to(q.dtype)
+
+    # k 同理。
     k_embed = ((k * cos.unsqueeze(unzqueeze_dim)) + (rotate_half(k) * sin.unsqueeze(unzqueeze_dim))).to(k.dtype)
+
     return q_embed, k_embed
 
 def repeat_kv(x: torch.Tensor, n_rep: int):
