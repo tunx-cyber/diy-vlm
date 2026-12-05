@@ -382,9 +382,48 @@ class MOEFeedForward(nn.Module):
     子类请把路由的 auxiliary loss 写到 self.aux_loss；
     """
 
-    def __init__(self):
+    def __init__(
+            self,
+            hidden_size,
+            num_experts,
+            activated_experts,
+            intermediate_size,
+            router_aux_loss_coef,
+        ):
         super().__init__()
-        self.aux_loss = 0.0
+        self.num_experts = num_experts
+        self.activated_experts = activated_experts
+        self.router_aux_loss_coef = router_aux_loss_coef
+        self.gate = nn.Linear(hidden_size, num_experts, bias=False)
+        self.experts = nn.ModuleList([FeedForward(hidden_size=hidden_size, intermediate_size=intermediate_size)
+                                      for _ in range(num_experts)])
+    def forward(self, x):
+        batch_size, seq_len, hidden_dim = x.shape
+        x_flat = x.view(-1, hidden_dim)
+        scores = F.softmax(self.gate(x_flat),dim=-1)
+        topk_weights, topk_idx = torch.topk(scores, k = self.activated_experts, dim=-1, sorted=False)
+        if self.activated_experts > 1:
+            topk_weights = topk_weights / (topk_weights.sum(dim=-1,keepdim=True)+1e-20)
+        else:
+            top1 = torch.topk(F.softmax(self.gate(x_flat.detach()), dim=-1), k=1, dim=-1, sorted=False)[0]
+            topk_weights = top1 - top1.detach() + 1.0
+
+        y = torch.zeros_like(x_flat)
+        for i, expert in enumerate(self.experts):
+            mask = (topk_idx == i)
+            if mask.any():
+                token_idx = mask.any(dim=-1).nonzero().flatten()
+                weight = topk_weights[mask].view(-1,1)
+                y.index_add_(0, token_idx, (expert(x_flat[token_idx]) * weight).to(y.dtype))
+            elif self.training:
+                y[0,0] += 0
+
+        if self.training and self.router_aux_loss_coef > 0:
+            load = F.one_hot(token_idx, self.num_experts).float().mean(0)
+            self.aux_loss = (load * scores.mean(0)).sum() * self.num_experts * self.router_aux_loss_coef
+        else:
+            self.aux_loss = scores.new_zeros(1).squeeze()
+        return y.view(batch_size, seq_len, hidden_dim)
 
 class DecoderBlock(nn.Module):
     def __init__(
@@ -543,7 +582,7 @@ class Model(nn.Module):
                 use_cache=use_cache,
                 attention_mask=attention_mask
             )
-            presents.append(present)
+            presents.append(present) # 收集每层的kv cache
         hidden_states = self.norm(hidden_states)
         # 累加 MoE 的 aux loss；用 getattr 兜底，子类忘了定义 aux_loss 也不会崩
         aux_loss = hidden_states.new_zeros((), dtype=torch.float32)
