@@ -1,26 +1,36 @@
 import math
 import os
 import random
+import logging
 
 import numpy as np
 import torch
 import torch.distributed as dist
 
+def setup_logger(name: str = "train", log_file: str = "train.log") -> logging.Logger:
+    logger = logging.getLogger(name)
+    logger.setLevel(logging.DEBUG)
+    logger.propagate = False          # 防止重复输出到 root logger
 
-def get_lr(current_step, total_steps, lr, warmup_steps=0, min_lr_ratio=0.1):
-    """线性 warmup + 余弦退火，返回当前步的 lr。
+    # 统一格式：时间 | 级别 | 模块:行号 | 消息
+    fmt = logging.Formatter(
+        fmt="%(asctime)s | %(levelname)-8s | %(name)s:%(lineno)d | %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
 
-    以前的版本没有 warmup，且 (1 + cos) 在 step=0 时是 2.0，
-    实际起步学习率是 2*lr 而不是 lr，容易一开始就训崩。
-    """
-    if total_steps <= 0:
-        return lr
-    if warmup_steps > 0 and current_step < warmup_steps:
-        return lr * (current_step + 1) / warmup_steps
-    progress = (current_step - warmup_steps) / max(1, total_steps - warmup_steps)
-    progress = min(1.0, max(0.0, progress))
-    decay = 0.5 * (1.0 + math.cos(math.pi * progress))
-    return lr * (min_lr_ratio + (1.0 - min_lr_ratio) * decay)
+    # 文件 handler
+    fh = logging.FileHandler(log_file, mode="a", encoding="utf-8")
+    fh.setLevel(logging.DEBUG)
+    fh.setFormatter(fmt)
+
+    logger.addHandler(fh)
+    return logger
+
+def get_lr(current_step, total_steps, lr, warmup_steps=0):
+    if warmup_steps > 0 and current_step <= warmup_steps:
+        return lr * current_step / warmup_steps
+    angle = math.pi * (current_step - warmup_steps) / max(1, total_steps - warmup_steps)
+    return lr * (0.1 + 0.45 * (1 + math.cos(angle)))
 
 
 def init_distributed_mode():

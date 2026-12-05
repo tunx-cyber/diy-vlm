@@ -28,7 +28,7 @@ from model.model import VisionModel, TextModel
 from model.template import IMAGE_PAD_TOKEN
 from model.tokenizer import tokenizer
 from train.utils import (count_parameters, get_lr, load_checkpoint, pick_device,
-                         resolve_autocast, save_checkpoint, setup_seed)
+                         resolve_autocast, save_checkpoint, setup_seed, setup_logger)
 
 
 def parse_args(argv=None):
@@ -54,55 +54,49 @@ def parse_args(argv=None):
     parser.add_argument("--seed", type=int, default=42)
     # 日志 / 存档
     parser.add_argument("--log-steps", type=int, default=8, help="每多少个优化步打一次日志")
+    parser.add_argument("--log-file", type=str, default="train.log", help="日志输出文件")
     parser.add_argument("--save-steps", type=int, default=200,
                         help="每多少个优化步存一次；<=0 只在训练结束存")
     parser.add_argument("--save-dir", default="checkpoints")
     parser.add_argument("--resume-from", default=None, help="从哪个 ckpt 续训")
     # 模型结构
+    parser.add_argument("--model-type", default="text", choices=("text", "vision"))
     parser.add_argument("--vision-model-path", default="google/siglip2-base-patch32-256")
     parser.add_argument("--layers", type=int, default=8)
-    parser.add_argument("--hidden-dim", type=int, default=512)
-    parser.add_argument("--kv-heads", type=int, default=8)
-    parser.add_argument("--attn-heads", type=int, default=32)
-    parser.add_argument("--intermediate-dim", type=int, default=512 * 3 // 8)
-    parser.add_argument("--max-position-embeddings", type=int, default=16 * 1024)
+    parser.add_argument("--hidden-dim", type=int, default=768)
+    parser.add_argument("--kv-heads", type=int, default=4)
+    parser.add_argument("--attn-heads", type=int, default=8)
+    parser.add_argument("--intermediate-dim", type=int, default=678 * 3 // 8)
+    parser.add_argument("--max-position-embeddings", type=int, default=32 * 1024)
     parser.add_argument("--rope-base", type=float, default=1e6)
     return parser.parse_args(argv)
 
 
-def build_vision_model(args) -> VisionModel:
-    return VisionModel(
-        vision_model_path=args.vision_model_path,
-        image_token_id=tokenizer.convert_tokens_to_ids(IMAGE_PAD_TOKEN),
-        layers=args.layers,
-        vocab_size=len(tokenizer),      # 必须用 len()，见 model/tokenizer.py
-        kv_heads=args.kv_heads,
-        attn_heads=args.attn_heads,
-        hidden_dim=args.hidden_dim,
-        intermediate_dim=args.intermediate_dim,
-        max_position_embeddings=args.max_position_embeddings,
-        rope_base=args.rope_base,
-    )
-
-def build_text_model(args) -> TextModel:
-    model =  TextModel(
-        layers=args.layers,
-        vocab_size=len(tokenizer),      # 必须用 len()，见 model/tokenizer.py
-        kv_heads=args.kv_heads,
-        attn_heads=args.attn_heads,
-        hidden_dim=args.hidden_dim,
-        intermediate_dim=args.intermediate_dim,
-        max_position_embeddings=args.max_position_embeddings,
-        rope_base=args.rope_base,
-    )
-    model.image_config = None
-    return model
-
 def build_model(args):
-    if args.model_type == "text":
-        return build_text_model(args)
-    elif args.model_type == "vision":
-        return build_vision_model(args)
+    if args.model_type == "vision":
+        return VisionModel(
+            vision_model_path=args.vision_model_path,
+            image_token_id=tokenizer.convert_tokens_to_ids(IMAGE_PAD_TOKEN),
+            layers=args.layers,
+            vocab_size=len(tokenizer),      # 必须用 len()，见 model/tokenizer.py
+            kv_heads=args.kv_heads,
+            attn_heads=args.attn_heads,
+            hidden_dim=args.hidden_dim,
+            intermediate_dim=args.intermediate_dim,
+            max_position_embeddings=args.max_position_embeddings,
+            rope_base=args.rope_base,
+        )
+    else:
+        return TextModel(
+            layers=args.layers,
+            vocab_size=len(tokenizer),      # 必须用 len()，见 model/tokenizer.py
+            kv_heads=args.kv_heads,
+            attn_heads=args.attn_heads,
+            hidden_dim=args.hidden_dim,
+            intermediate_dim=args.intermediate_dim,
+            max_position_embeddings=args.max_position_embeddings,
+            rope_base=args.rope_base,
+        )
 
 def build_dataset(args, image_config):
     if args.train_type == "pretrain":
@@ -117,6 +111,8 @@ def train(args):
     setup_seed(args.seed)
     device = pick_device(args.device)
     use_amp, amp_dtype = resolve_autocast(args, device)
+    logger = setup_logger("pretrain_sft", args.log_file)
+    logger.info(args)
 
     model = build_model(args).to(device)
     model.train()   # VisionModel.train() 会把冻结的视觉塔重新压回 eval
@@ -128,15 +124,14 @@ def train(args):
         shuffle=True,
         num_workers=args.num_workers,
         collate_fn=collate_fn,
-        pin_memory=(device.type == "cuda"),
         drop_last=False,
         persistent_workers=args.num_workers > 0,
     )
 
     total_params, trainable_params = count_parameters(model)
-    print(f"[info] device={device} amp={'off' if not use_amp else str(amp_dtype).replace('torch.', '')} "
+    logger.info(f"device={device} amp={'off' if not use_amp else str(amp_dtype).replace('torch.', '')} "
           f"参数总量={total_params / 1e6:.2f}M 可训练={trainable_params / 1e6:.2f}M")
-    print(f"[info] 样本 {len(dataset)} 条 | micro-batch {args.batch_size} | "
+    logger.info(f"[info] 样本 {len(dataset)} 条 | micro-batch {args.batch_size} | "
           f"累积 {args.accumulation_steps} -> 等效 batch {args.batch_size * args.accumulation_steps}")
 
     # 冻结的视觉塔不参与优化器，省掉一次无用的 grad 检查
@@ -154,7 +149,7 @@ def train(args):
     if args.resume_from:
         global_step, start_epoch, _ = load_checkpoint(
             args.resume_from, model, optimizer, scaler, map_location=device)
-        print(f"[info] 从 {args.resume_from} 续训：step={global_step} epoch={start_epoch}")
+        logger.info(f"[info] 从 {args.resume_from} 续训：step={global_step} epoch={start_epoch}")
 
     def optimizer_step(micro_batches: int):
         """梯度裁剪 + 更新参数，返回 (grad_norm, lr)。
@@ -217,7 +212,7 @@ def train(args):
                 now = time.perf_counter()
                 window = now - last_log
                 tokens = args.batch_size * args.accumulation_steps * args.max_len
-                print(f"epoch {epoch} | step {global_step} | "
+                logger.info(f"step {global_step}/{total_steps} | "
                       f"loss {mean_loss:.4f} | lr {last_lr:.2e} | "
                       f"grad_norm {last_grad_norm:.3f} | "
                       f"{tokens / max(window, 1e-6):.0f} tok/s", flush=True)
@@ -228,7 +223,7 @@ def train(args):
                 save_checkpoint(path, model, optimizer, scaler,
                                 step=global_step, epoch=epoch,
                                 extra={"train_args": vars(args)})
-                print(f"[info] 已保存 {path}")
+                logger.info(f"[info] 已保存 {path}")
 
     # 最后一个不完整的累积窗口也要更新，否则末尾几个 micro-batch 白算
     if micro_in_window > 0:
@@ -240,18 +235,15 @@ def train(args):
                     step=global_step, epoch=args.epochs,
                     extra={"train_args": vars(args)})
     elapsed = time.perf_counter() - started
-    print(f"[done] {global_step} 个优化步，耗时 {elapsed / 60:.1f} min，"
+    logger.info(f"[done] {global_step} 个优化步，耗时 {elapsed / 60:.1f} min，"
           f"最后 loss {last_mean_loss:.4f}")
-    print(f"[done] 权重已保存到 {final_path}")
+    logger.info(f"[done] 权重已保存到 {final_path}")
     return model
 
 
 def main(argv=None):
     args = parse_args(argv)
-    if args.accumulation_steps < 1:
-        raise ValueError("--accumulation-steps 必须 >= 1")
     train(args)
-
 
 if __name__ == "__main__":
     main()
