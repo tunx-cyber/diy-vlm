@@ -1,35 +1,22 @@
-from dataclasses import dataclass, asdict, fields, replace
+from dataclasses import dataclass, asdict, fields
 
 @dataclass
 class ModelConfig:
     layers: int = 8
-    vocab_size: int = 0                      # 由 tokenizer 决定，用 default_config(vocab_size=...) 填
+    vocab_size: int = 6400
     kv_heads: int = 4
-    attn_heads: int = 16
-    hidden_dim: int = 512
-    intermediate_dim: int = 512 * 8 // 3
+    attn_heads: int = 8
+    hidden_dim: int = 768
+    intermediate_dim: int = 768 * 8 // 3
     max_position_embeddings: int = 32 * 1024
+    use_moe: bool = False
+    num_experts: int = 4
+    num_experts_per_token:int = 1
     rope_base: float = 1e6
-    rope_scaling: dict | None = None         # 还没实现，非 None 会直接报错（见 precompute_freqs_cis）
+    rope_scaling: dict | None = None
     norm_eps: float = 1e-6
     dropout: float = 0.0
-
-    def __post_init__(self):
-        if self.attn_heads <= 0 or self.kv_heads <= 0:
-            raise ValueError("attn_heads / kv_heads 必须为正数")
-        if self.hidden_dim % self.attn_heads != 0:
-            raise ValueError(
-                f"hidden_dim({self.hidden_dim}) 必须能被 attn_heads({self.attn_heads}) 整除")
-        if self.attn_heads % self.kv_heads != 0:
-            raise ValueError(
-                f"attn_heads({self.attn_heads}) 必须是 kv_heads({self.kv_heads}) 的整数倍（GQA）")
-        if self.head_dim % 2 != 0:
-            raise ValueError(
-                f"head_dim({self.head_dim}) 必须是偶数：RoPE 按前半/后半切分")
-
-    @property
-    def head_dim(self) -> int:
-        return self.hidden_dim // self.attn_heads
+    router_aux_loss_coef: float = 5e-4
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -55,20 +42,4 @@ class ModelConfig:
                 )
         return cls(**{k: v for k, v in d.items() if k in known})
 
-    def model_kwargs(self) -> dict:
-        """展开成 CausalModel(**kwargs)。"""
-        if self.vocab_size <= 0:
-            raise ValueError(
-                "vocab_size 还没设置：请用 default_config(vocab_size=len(tokenizer))")
-        return asdict(self)
-
-
 DEFAULT_CONFIG = ModelConfig()
-
-
-def default_config(vocab_size: int | None = None, **overrides) -> ModelConfig:
-    """DEFAULT_CONFIG 加覆盖项；vocab_size 一般传 len(tokenizer)。"""
-    cfg = replace(DEFAULT_CONFIG, **overrides)
-    if vocab_size is not None:
-        cfg = replace(cfg, vocab_size=vocab_size)
-    return cfg
