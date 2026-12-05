@@ -4,7 +4,7 @@ import torch
 from torch.utils.data import Dataset
 from tqdm import tqdm
 
-from model.template import apply_chat_template, IMAGE_PAD_TOKEN, IMAGE_TOKEN_LEN
+from model.template import apply_chat_template, IMAGE_PAD_TOKEN, IMAGE_TOKEN_LEN, chat_markers
 from model.vision import preprocess_images
 
 
@@ -154,7 +154,8 @@ class SFTDataset(ChatDatasetBase):
     def process_one_sample(self, sample: dict):
         res = apply_chat_template(sample["messages"], sample.get("tools"),
                                   tokenizer=self.tokenizer)
-        ids = self.encode_text(res["inputs"])
+        bos, _ = chat_markers(self.tokenizer)
+        ids = self.encode_text(res["inputs"][len(f"{bos}assistant\n"):])
         labels = self.generate_labels(ids)
         return self.build_sample(ids, labels, self.to_pixel_values(res["pixel_vals"]))
 
