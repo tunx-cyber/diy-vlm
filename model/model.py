@@ -196,18 +196,18 @@ class Attention(nn.Module):
         head_dim = hidden_dim // attn_heads
         if head_dim % 2 != 0:
             raise ValueError(f"head_dim({head_dim}) 必须是偶数：RoPE 按前半/后半切分")
-        self.local_kv_heads = kv_heads
-        self.local_heads = attn_heads
+        self.local_kv_heads = kv_heads  # k/v 的头数（GQA 下通常少于 q）
+        self.local_heads = attn_heads    # q 的头数
         self.hidden_dim = hidden_dim
         self.head_dim = head_dim
-        self.n_rep = attn_heads // kv_heads
-        self.q_proj = nn.Linear(hidden_dim, self.head_dim * self.local_heads,bias=False)
-        self.k_proj = nn.Linear(hidden_dim, self.head_dim * self.local_kv_heads,bias=False)
-        self.v_proj = nn.Linear(hidden_dim, self.head_dim * self.local_kv_heads,bias=False)
-        self.o_proj = nn.Linear(self.hidden_dim,self.hidden_dim,bias=False)
+        self.n_rep = attn_heads // kv_heads  # 每个 kv head 要被 q head 复用的次数
+        self.q_proj = nn.Linear(hidden_dim, self.head_dim * self.local_heads, bias=False)
+        self.k_proj = nn.Linear(hidden_dim, self.head_dim * self.local_kv_heads, bias=False)
+        self.v_proj = nn.Linear(hidden_dim, self.head_dim * self.local_kv_heads, bias=False)
+        self.o_proj = nn.Linear(self.hidden_dim, self.hidden_dim, bias=False)
 
         self.q_norm = RMSNorm(self.head_dim, eps=norm_eps)
-        self.k_norm = RMSNorm(self.head_dim,eps=norm_eps)
+        self.k_norm = RMSNorm(self.head_dim, eps=norm_eps)
 
         self.attn_dropout = nn.Dropout(dropout)
         self.resid_dropout = nn.Dropout(dropout)
@@ -215,35 +215,52 @@ class Attention(nn.Module):
 
         # 配置放在 __init__ 里，不要在 forward 里改模块状态（对 torch.compile 不友好）
         self.is_causal = is_causal
-        self.flash_attn = hasattr(F,'scaled_dot_product_attention')
+        self.flash_attn = hasattr(F, 'scaled_dot_product_attention')
 
     def build_attn_mask(self, bsz: int, seq_len: int, kv_len: int, attention_mask, device, force: bool = False):
+        """
+        构造 attention mask，形状 [bsz, 1, seq_len, kv_len]。
+
+        KV cache 推理时 seq_len 和 kv_len 不再相等：
+          - prefill：seq_len == kv_len（一次性处理整个 prompt）
+          - decode ：seq_len == 1，kv_len == past_len + 1（只有 1 个新 query，看全部历史 kv）
+
+        因此 mask 的宽度必须是 kv_len 而不是 seq_len。
+        """
         if attention_mask is not None and attention_mask.shape[-1] != kv_len:
-            # 否则下面 reshape 会抛 "shape '[1,1,1,12]' is invalid for input of size 11"，
-            # 完全看不出是 mask 长度错了
+            # 增量解码时 mask 必须覆盖 [0, past_len + 新 token)，否则 reshape 会报莫名其妙的 shape 错误
             raise ValueError(
                 f"attention_mask 长度({attention_mask.shape[-1]})和 kv_len({kv_len})不一致："
                 "增量解码时要保证 mask 覆盖 [0, past_len + 新 token)")
         if seq_len > kv_len:
-            # query 比 key 还长时，右下角对齐的因果 mask 会出现整行全 False，
-            # softmax 全 -inf 直接产生 NaN（不报错，最难查）
+            # query 比 key 还长时，因果 mask 右下角对齐会出现整行全 False，softmax 全 -inf → NaN
             raise ValueError(
                 f"query 长度({seq_len})不能大于 key 长度({kv_len})："
                 "请检查 past_key_value / attention_mask 的长度是否和输入对得上")
+
+        # 【KV cache decode 关键分支】
+        # decode 时 seq_len == 1：单个 query 可以看所有历史 kv，
+        # 不需要任何因果 mask，直接返回 None（由后面的 SDPA 隐式处理成全 attention）。
+        # prefill 且 kv_len == seq_len 时同理，交给 SDPA 的 is_causal 自己造 mask，省一次分配。
         if attention_mask is None and (seq_len == 1 or (kv_len == seq_len and not force)):
-            # 没有 padding、也不需要按 cache 对齐时，交给 SDPA 的 is_causal 处理，
-            # 省掉一次 mask 分配（q_len == kv_len 时 is_causal 就是普通因果 mask）
             return None
+
         if self.is_causal:
-            # j <= i + (kv_len - seq_len) 即右下角对齐的因果 mask
+            # 右下角对齐的因果 mask：第 i 个 query 可以看到 j <= i + (kv_len - seq_len) 的 key。
+            # prefill 时 kv_len == seq_len，退化为标准下三角；
+            # decode 时 seq_len == 1，kv_len = past_len + 1，退化为整行 True（单 query 看全部历史 kv）。
             mask = torch.ones(seq_len, kv_len, dtype=torch.bool, device=device).tril(kv_len - seq_len)
         else:
-            # 非因果注意力（例如 vision）只屏蔽 padding，不能套因果 mask
+            # 非因果注意力（例如 vision）只屏蔽 padding，不套因果 mask
             mask = torch.ones(seq_len, kv_len, dtype=torch.bool, device=device)
+
         mask = mask[None, None].expand(bsz, 1, seq_len, kv_len)
+
         if attention_mask is not None:
-            # attention_mask 既可能是 0/1 的 int，也可能是 bool，统一按 bool 处理
+            # attention_mask 既可能是 0/1 的 int，也可能是 bool，统一按 bool 处理。
+            # 宽度是 kv_len，覆盖历史 cache + 当前 token 的 padding 信息。
             mask = mask & attention_mask.reshape(bsz, 1, 1, kv_len).bool()
+
         return mask.contiguous()
 
     def forward(
@@ -254,6 +271,19 @@ class Attention(nn.Module):
             use_cache=False,
             attention_mask=None
         ):
+        """
+        x: [bsz, seq_len, hidden_dim]
+           - prefill: seq_len = prompt_len
+           - decode : seq_len = 1（每步只输入 1 个新 token）
+
+        past_key_value: (past_k, past_v)，形状均为 [bsz, past_len, kv_heads, head_dim]
+           - prefill: 通常为 None（还没有历史）
+           - decode : 上一步返回的完整历史 k/v
+
+        use_cache: 是否返回本次拼接后的完整 k/v，供下一步 decode 使用。
+
+        attention_mask: [bsz, kv_len]，覆盖 [0, past_len + seq_len) 的 padding 信息。
+        """
         bsz, seq_len, _ = x.shape
         xq, xk, xv = self.q_proj(x), self.k_proj(x), self.v_proj(x)
         xq = xq.view(bsz, seq_len, self.local_heads, self.head_dim)
@@ -261,35 +291,72 @@ class Attention(nn.Module):
         xv = xv.view(bsz, seq_len, self.local_kv_heads, self.head_dim)
         xq, xk = self.q_norm(xq), self.k_norm(xk)
 
+        # RoPE 只作用在当前输入的 token 上。
+        # 历史 cache 里的 k 在它自己被算出来的那一步已经加过 RoPE 了，
+        # 而且 RoPE 是相对位置编码，位置信息已经"编码进"k 里，所以历史 k 不需要重新旋转。
+        # 这也是为什么 cos/sin 只需要覆盖当前 seq_len 的位置。
         cos, sin = pos_embedding
-        xq, xk = apply_rope_emb(xq,xk,cos,sin)
+        xq, xk = apply_rope_emb(xq, xk, cos, sin)
 
+        # ==================== KV cache 核心逻辑 ====================
+        # 如果传入了 past_key_value（decode 阶段），说明 xk/xv 只包含"当前新 token"的 k/v，
+        # 需要把它们拼接在历史之后，得到完整的 [bsz, past_len + seq_len, kv_heads, head_dim]。
+        #
+        #   decode 例子（past_len=100, 新 token=1）：
+        #     past_k: [b, 100, H_kv, d]
+        #     xk    : [b,   1, H_kv, d]
+        #     xk    = cat → [b, 101, H_kv, d]
+        #
+        # 这样 query 只需要算 1 个位置，而 key/value 有 101 个位置，
+        # 避免每步重新计算整个历史的 k/v，这是自回归推理加速的关键。
         if past_key_value is not None:
-            xk = torch.cat([past_key_value[0],xk],dim=1)# 在seq_len维度对齐
-            xv = torch.cat([past_key_value[1],xv],dim=1)
+            xk = torch.cat([past_key_value[0], xk], dim=1)
+            xv = torch.cat([past_key_value[1], xv], dim=1)
 
-        past_kv = (xk,xv) if use_cache else None
+        # 返回给下一步的 cache：
+        #   - 如果 use_cache=True，返回拼接后的完整 k/v（长度 past_len + seq_len）
+        #   - 否则不返回，节省显存
+        past_kv = (xk, xv) if use_cache else None
+
+        # kv_len 是完整 key/value 的长度：
+        #   - prefill: kv_len == seq_len == prompt_len
+        #   - decode : kv_len == past_len + 1，远大于 seq_len(=1)
         kv_len = xk.shape[1]
 
-        xq = xq.transpose(1,2)
-        xk = repeat_kv(xk, self.n_rep).transpose(1,2)
-        xv = repeat_kv(xv, self.n_rep).transpose(1,2)
+        # 转成 SDPA 期望的 [bsz, heads, len, head_dim]
+        xq = xq.transpose(1, 2)
+        # GQA：kv_heads 少于 q heads，需要把每个 kv head 复制 n_rep 份与 q head 对齐。
+        # 注意 repeat 只发生在 attention 计算前，cache 里存的仍然是未复制的 kv_heads，省显存。
+        xk = repeat_kv(xk, self.n_rep).transpose(1, 2)
+        xv = repeat_kv(xv, self.n_rep).transpose(1, 2)
 
-        attn_mask = self.build_attn_mask(bsz, seq_len, kv_len, attention_mask, xq.device, force=not self.flash_attn)
+        # 构造 mask。force=not self.flash_attn：手写 attention 分支不会自动处理因果性，
+        # 所以非 flash 路径必须显式构造 mask（即使是 prefill 且无 padding）。
+        attn_mask = self.build_attn_mask(
+            bsz, seq_len, kv_len, attention_mask, xq.device, force=not self.flash_attn
+        )
+
         if self.flash_attn:
             output = F.scaled_dot_product_attention(
                 xq, xk, xv,
                 attn_mask=attn_mask,
                 dropout_p=self.dropout if self.training else 0.0,
-                # 只有「没有 mask 且 q_len == kv_len」才能让 SDPA 自己造因果 mask
+                # 只有「没有 mask 且 q_len == kv_len」时，才让 SDPA 自己造因果 mask。
+                # decode 时 kv_len > seq_len(=1)，条件不成立 → is_causal=False，
+                # 单个 query 对全部历史 kv 做全 attention，正是增量解码需要的行为。
                 is_causal=self.is_causal and attn_mask is None and kv_len == seq_len,
             )
         else:
-            scores = (xq @ xk.transpose(-2,-1)) / math.sqrt(self.head_dim)
+            # 手写 attention：decode 时 xq 是 [b, h, 1, d]，xk^T 是 [b, h, d, kv_len]，
+            # 得到 [b, h, 1, kv_len] 的分数，即"当前 token 对每个历史位置"的注意力分数。
+            scores = (xq @ xk.transpose(-2, -1)) / math.sqrt(self.head_dim)
             if attn_mask is not None:
                 scores = scores.masked_fill(~attn_mask, float('-inf'))
-            output = self.attn_dropout(F.softmax(scores.float(),dim=-1).type_as(xq)) @ xv
-        output = output.transpose(1,2).reshape(bsz,seq_len,-1)
+            output = self.attn_dropout(F.softmax(scores.float(), dim=-1).type_as(xq)) @ xv
+
+        # [b, h, seq_len, d] -> [b, seq_len, hidden_dim]
+        # decode 时这里得到 [b, 1, hidden_dim]，就是当前 token 的 attention 输出。
+        output = output.transpose(1, 2).reshape(bsz, seq_len, -1)
         output = self.resid_dropout(self.o_proj(output))
         return output, past_kv
         
