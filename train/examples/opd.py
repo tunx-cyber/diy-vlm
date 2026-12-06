@@ -1,334 +1,502 @@
-import torch
-import torch.nn.functional as F
-from transformers import AutoModelForCausalLM, AutoTokenizer
-import datasets
+import os
+import shutil
+import tempfile
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Optional
 
-from peft import LoraConfig, get_peft_model, PeftModel
+import torch
+import torch.nn.functional as F
+from peft import LoraConfig, PeftModel, TaskType, get_peft_model
+from torch.utils.data import DataLoader, Dataset
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
-# ============================================================
-# 0. 配置（新增 LoRA 字段）
-# ============================================================
+
+class PromptDataset(Dataset):
+    def __init__(self, prompts: list[str]):
+        self.prompts = prompts
+
+    def __len__(self):
+        return len(self.prompts)
+
+    def __getitem__(self, idx):
+        return self.prompts[idx]
+
+
 @dataclass
-class OPDConfig:
-    teacher_name: str = "Qwen/Qwen3.5-9B"
-    student_name: str = "Qwen/Qwen3.5-0.8B"
-    dtype: str = "bfloat16"
-
-    teacher_backend: str = "vllm"
-    vllm_base_url: str = "http://localhost:8000/v1"
-    vllm_model_name: str = "Qwen/Qwen3.5-9B"
-    top_k_teacher: int = 0
-
-    dataset_name: str = "open-r1/DAPO-Math-17k-Processed"
-    prompt_column: str = "prompt"
-
-    max_new_tokens: int = 512
-    temperature: float = 1.0
-    top_p: float = 1.0
-    enable_thinking: bool = False
-
-    lr: float = 1e-4                      # LoRA 通常比全量微调 lr 大 10x 左右
-    grad_accum_steps: int = 4
-    epochs: int = 1
-    save_steps: int = 500
-    max_grad_norm: float = 1.0
-    output_dir: str = "./qwen35-0.8b-opd-lora"
-    max_steps: Optional[int] = None
-
-    # ---- LoRA 配置 ----
-    lora_r: int = 16
-    lora_alpha: int = 32
-    lora_dropout: float = 0.05
-    lora_use_rslora: bool = True          # rsLoRA 在 Qwen3.5 上常见，缩放更稳定
-    # 默认只挂 attention + MLP；若要线性注意力层，追加 linear_attn.* 三项
-    lora_target_modules: tuple = (
-        "q_proj", "k_proj", "v_proj", "o_proj",
-        "gate_proj", "up_proj", "down_proj",
-    )
+class RolloutBatch:
+    full_ids: torch.Tensor             # [B, prompt_len + gen_len]
+    full_attention_mask: torch.Tensor  # [B, prompt_len + gen_len]
+    response_mask: torch.Tensor        # [B, gen_len]
+    prompt_len: int
 
 
-# ============================================================
-# 1. 全局句柄
-# ============================================================
-teacher_model = None
-teacher_client = None
-student_model = None          # 这是 PEFT 包装后的模型
-tokenizer = None
+class RolloutEngine(ABC):
+    @abstractmethod
+    def sync_weights(self, student_model: torch.nn.Module) -> None:
+        """将最新的学生模型（或 LoRA）权重同步到推理引擎。"""
+        pass
+
+    @abstractmethod
+    def generate(self, prompts: list[str]) -> RolloutBatch:
+        """批量生成 rollout 结果。"""
+        pass
+
+    def close(self) -> None:
+        pass
 
 
-def _torch_dtype(name: str):
-    return {"bfloat16": torch.bfloat16, "float16": torch.float16, "float32": torch.float32}[name]
+class TransformersRolloutEngine(RolloutEngine):
+    """基于 HuggingFace transformers 的批量推理引擎（直接支持 LoRA / PeftModel）。"""
 
+    def __init__(
+        self,
+        student_model: AutoModelForCausalLM,
+        tokenizer: AutoTokenizer,
+        device: torch.device,
+        max_prompt_len: int = 512,
+        max_new_tokens: int = 256,
+        temperature: float = 1.0,
+        top_p: float = 0.95,
+    ):
+        self.model = student_model
+        self.tokenizer = tokenizer
+        self.device = device
+        self.max_prompt_len = max_prompt_len
+        self.max_new_tokens = max_new_tokens
+        self.temperature = temperature
+        self.top_p = top_p
 
-def _build_lora_config(cfg: OPDConfig) -> LoraConfig:
-    return LoraConfig(
-        r=cfg.lora_r,
-        lora_alpha=cfg.lora_alpha,
-        lora_dropout=cfg.lora_dropout,
-        target_modules=list(cfg.lora_target_modules),
-        bias="none",
-        task_type="CAUSAL_LM",
-        use_rslora=cfg.lora_use_rslora,
-    )
+    def sync_weights(self, student_model: torch.nn.Module) -> None:
+        # 推理与训练共享同一份 PyTorch 模型引用，无需额外同步
+        pass
 
+    @torch.no_grad()
+    def generate(self, messages: list[list[dict]]) -> RolloutBatch:
+        """
+        Args:
+            messages: 一个 batch 的对话列表，每个对话为 messages 格式，
+                例如: [[{"role": "user", "content": "..."}, ...], ...]
 
-def init_teacher_student(cfg: OPDConfig):
-    global teacher_model, teacher_client, student_model, tokenizer
+        Returns:
+            RolloutBatch
+        """
+        self.model.eval()
+        prev_use_cache = self.model.config.use_cache
+        self.model.config.use_cache = True
 
-    if tokenizer is None:
-        tokenizer = AutoTokenizer.from_pretrained(cfg.student_name, trust_remote_code=True)
-        if tokenizer.pad_token is None:
-            tokenizer.pad_token = tokenizer.eos_token
-
-    # ---- 学生：先加载基座，再用 LoRA 包装 ----
-    if student_model is None:
-        base = AutoModelForCausalLM.from_pretrained(
-            cfg.student_name,
-            torch_dtype=_torch_dtype(cfg.dtype),
-            device_map="auto",
-            trust_remote_code=True,
-        )
-        lora_cfg = _build_lora_config(cfg)
-        student_model = get_peft_model(base, lora_cfg)
-        student_model.print_trainable_parameters()
-        student_model.train()
-
-    # ---- 教师 ----
-    if cfg.teacher_backend == "transformers":
-        if teacher_model is None:
-            teacher_model = AutoModelForCausalLM.from_pretrained(
-                cfg.teacher_name,
-                torch_dtype=_torch_dtype(cfg.dtype),
-                device_map="auto",
-                trust_remote_code=True,
+        # 1) 用 chat template 把每条 messages 渲染成 prompt 文本（带生成提示符）
+        prompts: list[str] = [
+            self.tokenizer.apply_chat_template(
+                conv,
+                tokenize=False,
+                add_generation_prompt=True,
             )
-            teacher_model.eval()
-            for p in teacher_model.parameters():
-                p.requires_grad = False
-            print("编译教师模型计算图")
-            teacher_model = torch.compile(teacher_model)
-            print("编译完成")
-    elif cfg.teacher_backend == "vllm":
-        if teacher_client is None:
-            from openai import OpenAI
-            teacher_client = OpenAI(base_url=cfg.vllm_base_url, api_key="EMPTY")
+            for conv in messages
+        ]
+
+        # 2) 左 padding，批量 tokenize
+        self.tokenizer.padding_side = "left"
+        inputs = self.tokenizer(
+            prompts,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=self.max_prompt_len,
+        ).to(self.device)
+
+        prompt_len = inputs["input_ids"].size(1)
+
+        # 3) 批量生成
+        sequences = self.model.generate(
+            **inputs,
+            max_new_tokens=self.max_new_tokens,
+            do_sample=True,
+            temperature=self.temperature,
+            top_p=self.top_p,
+            pad_token_id=self.tokenizer.pad_token_id,
+            eos_token_id=self.tokenizer.eos_token_id,
+        )
+
+        self.model.config.use_cache = prev_use_cache
+
+        # 4) 构造 response mask（截到第一个 EOS，含 EOS）
+        response_ids = sequences[:, prompt_len:]
+        bsz, gen_len = response_ids.shape
+
+        is_eos = response_ids == self.tokenizer.eos_token_id
+        eos_idx = torch.full((bsz,), gen_len, dtype=torch.long, device=self.device)
+        has_eos = is_eos.any(dim=1)
+        eos_idx[has_eos] = is_eos[has_eos].int().argmax(dim=1)
+
+        seq_indices = torch.arange(gen_len, device=self.device).unsqueeze(0)
+        response_mask = (seq_indices <= eos_idx.unsqueeze(1)).float()
+
+        full_attention_mask = torch.cat(
+            [inputs["attention_mask"], response_mask.long()], dim=1
+        )
+
+        return RolloutBatch(
+            full_ids=sequences,
+            full_attention_mask=full_attention_mask,
+            response_mask=response_mask,
+            prompt_len=prompt_len,
+        )
+
+
+class VLLMRolloutEngine(RolloutEngine):
+    """基于 vLLM 的批量推理引擎，通过动态加载 LoRA adapter 实现每步权重同步。"""
+
+    def __init__(
+        self,
+        base_model_name: str,
+        tokenizer: AutoTokenizer,
+        device: torch.device,
+        use_lora: bool = True,
+        lora_rank: int = 16,
+        max_prompt_len: int = 512,
+        max_new_tokens: int = 256,
+        temperature: float = 1.0,
+        top_p: float = 0.95,
+        gpu_memory_utilization: float = 0.45,
+        dtype: str = "bfloat16",
+    ):
+        from vllm import LLM, SamplingParams
+
+        self.tokenizer = tokenizer
+        self.device = device
+        self.use_lora = use_lora
+        self.max_prompt_len = max_prompt_len
+
+        self._tmp_dir = tempfile.mkdtemp(prefix="opd_vllm_lora_")
+        self._lora_step = 0
+        self._current_lora_path: Optional[str] = None
+
+        self.llm = LLM(
+            model=base_model_name,
+            dtype=dtype,
+            enable_lora=use_lora,
+            max_lora_rank=lora_rank if use_lora else 16,
+            max_loras=2,
+            gpu_memory_utilization=gpu_memory_utilization,
+        )
+        self.sampling_params = SamplingParams(
+            temperature=temperature,
+            top_p=top_p,
+            max_tokens=max_new_tokens,
+            stop_token_ids=[tokenizer.eos_token_id],
+        )
+
+    def sync_weights(self, student_model: torch.nn.Module) -> None:
+        if not self.use_lora:
+            raise NotImplementedError(
+                "全量微调建议使用 TransformersRolloutEngine 或通过 vLLM 权重热加载接口同步。"
+            )
+        assert isinstance(student_model, PeftModel), "VLLMRolloutEngine(use_lora=True) 需要 PeftModel"
+
+        # 清理上一步的临时目录，仅保留当前步，递增 lora_int_id 避免命中旧缓存
+        if self._current_lora_path and os.path.exists(self._current_lora_path):
+            shutil.rmtree(self._current_lora_path, ignore_errors=True)
+
+        self._lora_step += 1
+        self._current_lora_path = os.path.join(self._tmp_dir, f"lora_step_{self._lora_step}")
+        student_model.save_pretrained(self._current_lora_path)
+
+    def generate(self, messages: list[dict]) -> RolloutBatch:
+        from vllm.lora.request import LoRARequest
+        prompts: list[str] = [
+                self.tokenizer.apply_chat_template(
+                    conv,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+                for conv in messages
+            ]
+        # 先独立编码为无 padding 的 token_ids，避免 vLLM 为左填充浪费 KV Cache
+        encoded = self.tokenizer(
+            prompts,
+            truncation=True,
+            max_length=self.max_prompt_len,
+            padding=False,
+        )
+        prompt_id_lists: list[list[int]] = encoded["input_ids"]
+        vllm_inputs = [{"prompt_token_ids": ids} for ids in prompt_id_lists]
+
+        lora_request = None
+        if self.use_lora and self._current_lora_path is not None:
+            lora_request = LoRARequest(
+                lora_name=f"student_lora_{self._lora_step}",
+                lora_int_id=self._lora_step,
+                lora_path=self._current_lora_path,
+            )
+
+        outputs = self.llm.generate(
+            vllm_inputs,
+            sampling_params=self.sampling_params,
+            lora_request=lora_request,
+            use_tqdm=False,
+        )
+        resp_id_lists = [list(out.outputs[0].token_ids) for out in outputs]
+
+        # 组装成与 TransformersRolloutEngine 一致的张量格式：prompt 左填充 + response 右填充
+        pad_id = self.tokenizer.pad_token_id
+        bsz = len(prompt_id_lists)
+        prompt_len = max(len(p) for p in prompt_id_lists)
+        gen_len = max(max(len(r) for r in resp_id_lists), 1)
+
+        prompt_ids = torch.full((bsz, prompt_len), pad_id, dtype=torch.long, device=self.device)
+        prompt_attn = torch.zeros((bsz, prompt_len), dtype=torch.long, device=self.device)
+        response_ids = torch.full((bsz, gen_len), pad_id, dtype=torch.long, device=self.device)
+        response_mask = torch.zeros((bsz, gen_len), dtype=torch.float, device=self.device)
+
+        for i, (p_ids, r_ids) in enumerate(zip(prompt_id_lists, resp_id_lists)):
+            p_len = len(p_ids)
+            prompt_ids[i, prompt_len - p_len :] = torch.tensor(p_ids, dtype=torch.long, device=self.device)
+            prompt_attn[i, prompt_len - p_len :] = 1
+
+            r_len = len(r_ids)
+            if r_len > 0:
+                response_ids[i, :r_len] = torch.tensor(r_ids, dtype=torch.long, device=self.device)
+                response_mask[i, :r_len] = 1.0
+
+        full_ids = torch.cat([prompt_ids, response_ids], dim=1)
+        full_attention_mask = torch.cat([prompt_attn, response_mask.long()], dim=1)
+
+        return RolloutBatch(
+            full_ids=full_ids,
+            full_attention_mask=full_attention_mask,
+            response_mask=response_mask,
+            prompt_len=prompt_len,
+        )
+
+    def close(self) -> None:
+        shutil.rmtree(self._tmp_dir, ignore_errors=True)
+
+'''
+Sampled Token
+# 教师 & 学生各返回 [B, gen_len]
+token_nll = F.cross_entropy(logits.reshape(-1, V), target_ids.reshape(-1), reduction="none")
+# loss（蒙特卡洛策略梯度）
+advantage = (teacher_logps - student_logps).detach()
+loss = -(advantage * student_logps * mask).sum() / total_tokens
+
+Full Vocab（全词表精确 KL）
+# 教师 & 学生各返回 [B, gen_len, V]
+teacher_logprobs = F.log_softmax(teacher_logits, dim=-1)
+student_logprobs = F.log_softmax(student_logits, dim=-1)
+
+# 直接算全词表逆向 KL: sum(P_student * (log P_student - log P_teacher))
+student_probs = student_logprobs.exp()
+token_kl = (student_probs * (student_logprobs - teacher_logprobs)).sum(dim=-1)  # [B, gen_len]
+loss = (token_kl * mask).sum() / total_tokens
+
+Top-K（局部近似全词表）
+# 教师侧：从 teacher_logprobs [B, gen_len, V] 提取 Top-K
+topk_t_logps, topk_ids = torch.topk(teacher_logprobs, k=64, dim=-1)  # [B, gen_len, 64]
+
+# 学生侧：只取这 64 个词的概率
+student_logprobs = F.log_softmax(student_logits, dim=-1)
+topk_s_logps = student_logprobs.gather(dim=-1, index=topk_ids)       # [B, gen_len, 64]
+
+# 在 Top-K 维度上算逆向 KL（简化版，严谨实现会补上 1 - sum(topk) 的 tail 桶）
+token_kl = (topk_s_logps.exp() * (topk_s_logps - topk_t_logps)).sum(dim=-1)
+loss = (token_kl * mask).sum() / total_tokens
+'''
+def get_response_logprobs(
+    model: AutoModelForCausalLM,
+    full_ids: torch.Tensor,
+    full_attention_mask: torch.Tensor,
+    prompt_len: int,
+) -> torch.Tensor:
+    """教师侧与学生侧共用的 logprob 计算函数，保持不变。"""
+    position_ids = full_attention_mask.long().cumsum(dim=-1) - 1
+    position_ids.masked_fill_(full_attention_mask == 0, 0)
+
+    outputs = model(
+        input_ids=full_ids,
+        attention_mask=full_attention_mask,
+        position_ids=position_ids,
+        use_cache=False,
+    )
+
+    logits = outputs.logits[:, prompt_len - 1 : -1, :].float()
+    target_ids = full_ids[:, prompt_len:]
+
+    token_nll = F.cross_entropy(
+        logits.reshape(-1, logits.size(-1)),
+        target_ids.reshape(-1),
+        reduction="none",
+    )
+    return -token_nll.view(target_ids.shape)
+
+
+def build_student_model(
+    model_name: str,
+    device: torch.device,
+    dtype: torch.dtype,
+    use_lora: bool = True,
+    lora_rank: int = 16,
+    lora_alpha: int = 32,
+):
+    model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=dtype).to(device)
+    if use_lora:
+        lora_config = LoraConfig(
+            task_type=TaskType.CAUSAL_LM,
+            r=lora_rank,
+            lora_alpha=lora_alpha,
+            lora_dropout=0.05,
+            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+        )
+        model = get_peft_model(model, lora_config)
+        model.enable_input_require_grads()
+    model.gradient_checkpointing_enable()
+    return model
+
+
+def train_opd(
+    student_model_name: str,
+    teacher_model_name: str,
+    prompts: list[str],
+    engine_type: str = "transformers",  # "transformers" 或 "vllm"
+    use_lora: bool = True,
+    lora_rank: int = 16,
+    rollout_batch_size: int = 8,
+    train_micro_batch_size: int = 4,
+    epochs: int = 1,
+    lr: float = 1e-4,
+    kl_coef: float = 1.0,
+):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
+
+    tokenizer = AutoTokenizer.from_pretrained(student_model_name)
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    # 1. 初始化学生模型（支持 LoRA）与冻结的教师模型（transformers）
+    student_model = build_student_model(
+        student_model_name, device, dtype, use_lora=use_lora, lora_rank=lora_rank
+    )
+
+    teacher_model = AutoModelForCausalLM.from_pretrained(
+        teacher_model_name, torch_dtype=dtype
+    ).to(device)
+    teacher_model.eval()
+    for p in teacher_model.parameters():
+        p.requires_grad_(False)
+
+    # 2. 初始化推理引擎
+    if engine_type == "transformers":
+        rollout_engine: RolloutEngine = TransformersRolloutEngine(
+            student_model=student_model,
+            tokenizer=tokenizer,
+            device=device,
+        )
+    elif engine_type == "vllm":
+        rollout_engine = VLLMRolloutEngine(
+            base_model_name=student_model_name,
+            tokenizer=tokenizer,
+            device=device,
+            use_lora=use_lora,
+            lora_rank=lora_rank,
+        )
     else:
-        raise ValueError(cfg.teacher_backend)
+        raise ValueError(f"Unsupported engine_type: {engine_type}")
 
-    # assert tokenizer.vocab_size == student_model.config.vocab_size
-
-
-# ============================================================
-# 2. 数据
-# ============================================================
-def load_dataset(cfg: OPDConfig):
-    ds = datasets.load_dataset(cfg.dataset_name)["train"]
-    if cfg.prompt_column not in ds.column_names:
-        raise KeyError(f"{cfg.prompt_column} not in {ds.column_names}")
-    return ds
-
-
-def build_inputs(prompt_text: str, cfg: OPDConfig):
-    messages = [{"role": "user", "content": prompt_text}]
-    text = tokenizer.apply_chat_template(
-        messages, tokenize=False, add_generation_prompt=True,
-        enable_thinking=cfg.enable_thinking,
-    )
-    return tokenizer(text, return_tensors="pt").to(student_model.device)
-
-
-# ============================================================
-# 3. Rollout
-# ============================================================
-@torch.no_grad()
-def generate_rollout(cfg: OPDConfig, prompt_text: str):
-    inputs = build_inputs(prompt_text, cfg)
-    prompt_len = inputs.input_ids.shape[1]
-
-    # Reverse-KL PG 是用“当前学生分布”的采样做单样本估计，采样和重新打分必须是同一个分布。
-    # 因此这里显式关掉 top_k / top_p 截断和重复惩罚，只用 temperature=1 的原始分布。
-    if cfg.temperature != 1.0 or cfg.top_p != 1.0:
-        raise ValueError(
-            "OPD 策略梯度要求采样分布与打分分布一致：请保持 temperature=1.0、top_p=1.0")
-
-    was_training = student_model.training
-    student_model.eval()
-    out = student_model.generate(
-        **inputs,
-        max_new_tokens=cfg.max_new_tokens,
-        do_sample=True,
-        temperature=cfg.temperature,
-        top_p=cfg.top_p,
-        top_k=0,
-        repetition_penalty=1.0,
-        pad_token_id=tokenizer.pad_token_id,
-        eos_token_id=tokenizer.eos_token_id,
-    )
-    if was_training:
-        student_model.train()
-
-    full_ids = out[0]
-    resp_ids = full_ids[prompt_len:]
-    return inputs.input_ids[0], resp_ids, prompt_len
-
-
-# ============================================================
-# 4. 教师 logprob
-# ============================================================
-@torch.no_grad()
-def _teacher_logprobs_transformers(full_ids: torch.Tensor, prompt_len: int):
-    t_device = next(teacher_model.parameters()).device
-    ids = full_ids.unsqueeze(0).to(t_device)
-    logits = teacher_model(input_ids=ids, use_cache=False).logits
-    resp_logits = logits[:, prompt_len - 1: -1, :]
-    return F.log_softmax(resp_logits.float(), dim=-1).squeeze(0)
-
-
-def _teacher_logprobs_vllm(cfg: OPDConfig, full_ids: torch.Tensor, prompt_len: int, resp_ids: torch.Tensor):
-    ids = full_ids.tolist()
-    resp = teacher_client.completions.create(
-        model=cfg.vllm_model_name,
-        prompt=ids,
-        max_tokens=1,
-        temperature=0.0,
-        echo=True,
-        logprobs=(-1 if cfg.top_k_teacher <= 0 else cfg.top_k_teacher),
-    )
-    prompt_logprobs = resp.choices[0].prompt_logprobs
-    out = []
-    for t in range(prompt_len, len(ids)):
-        tok = str(ids[t])
-        entry = prompt_logprobs[t]
-        if entry is None:
-            out.append(0.0); continue
-        if tok in entry:
-            out.append(entry[tok].logprob)
-        else:
-            out.append(min(v.logprob for v in entry.values()) - 1.0)
-    return torch.tensor(out, dtype=torch.float32)
-
-
-def get_teacher_log_prob(cfg, full_ids, resp_ids, prompt_len):
-    if cfg.teacher_backend == "transformers":
-        log_probs = _teacher_logprobs_transformers(full_ids, prompt_len).to(student_model.device)
-        return log_probs.gather(-1, resp_ids.unsqueeze(-1)).squeeze(-1)
-    else:
-        return _teacher_logprobs_vllm(cfg, full_ids, prompt_len, resp_ids).to(student_model.device)
-
-
-# ============================================================
-# 5. OPD Loss
-# ============================================================
-def get_opd_loss(cfg: OPDConfig, prompt_ids: torch.Tensor, resp_ids: torch.Tensor):
-    """单样本 Reverse-KL 策略梯度代理损失。
-
-    返回 (loss, kl_est)：
-      - loss 是用于 backward 的代理损失，数值本身不是 KL；
-      - kl_est = mean(log p_student(y) - log p_teacher(y)) 只在日志里做
-        Reverse KL 的单样本估计，不参与求导。
-    """
-    prompt_len = prompt_ids.shape[0]
-    full_ids = torch.cat([prompt_ids, resp_ids], dim=0)
-
-    # rollout 是在 eval 模式下采样的，这里打分也必须关掉 dropout，
-    # 否则采样分布和重新计算的 logprob 不是同一个策略分布。
-    was_training = student_model.training
-    student_model.eval()
-    try:
-        s_logits = student_model(
-            input_ids=full_ids.unsqueeze(0), use_cache=False).logits
-    finally:
-        if was_training:
-            student_model.train()
-    s_resp_logits = s_logits[:, prompt_len - 1: -1, :]
-    s_log_probs = F.log_softmax(s_resp_logits.float(), dim=-1)
-    s_token_logp = s_log_probs.gather(
-        -1, resp_ids.unsqueeze(0).unsqueeze(-1)).squeeze(-1).squeeze(0)
-
-    t_token_logp = get_teacher_log_prob(cfg, full_ids, resp_ids, prompt_len).detach()
-
-    # 关键：teacher logp 必须 stop-grad，且它是 advantage 系数而不是直接减掉的常数。
-    # loss = -stopgrad(log q - log p) * log p，其梯度才是 Reverse KL 的策略梯度。
-    advantage = t_token_logp - s_token_logp.detach()
-    loss = -(advantage * s_token_logp).mean()
-
-    with torch.no_grad():
-        kl_est = (s_token_logp - t_token_logp).mean()
-    return loss, kl_est
-
-
-# ============================================================
-# 6. 保存：只存 LoRA 适配器
-# ============================================================
-def save_student_lora(cfg: OPDConfig):
-    student_model.save_pretrained(cfg.output_dir)
-    tokenizer.save_pretrained(cfg.output_dir)
-    print(f"[save] LoRA adapter -> {cfg.output_dir}")
-
-
-# ============================================================
-# 7. 训练（优化器只取 LoRA 参数）
-# ============================================================
-def train(cfg: Optional[OPDConfig] = None):
-    cfg = cfg or OPDConfig()
-    init_teacher_student(cfg)
-    ds = load_dataset(cfg)
-
-    # ---- 关键：只优化 requires_grad=True 的参数 ----
     trainable_params = [p for p in student_model.parameters() if p.requires_grad]
-    print(f"trainable tensors: {len(trainable_params)}")
-    optimizer = torch.optim.AdamW(trainable_params, lr=cfg.lr)
-    student_model.train()
-    optimizer.zero_grad()
+    optimizer = torch.optim.AdamW(trainable_params, lr=lr)
+    dataloader = DataLoader(
+        PromptDataset(prompts), batch_size=rollout_batch_size, shuffle=True
+    )
 
-    global_step, micro_step = 0, 0
-    running_kl, running_n = 0.0, 0
+    try:
+        for epoch in range(epochs):
+            for step, batch_prompts in enumerate(dataloader):
+                # 同步最新 LoRA 权重并执行批量 rollout
+                rollout_engine.sync_weights(student_model)
+                batch = rollout_engine.generate(list(batch_prompts))
 
-    for epoch in range(cfg.epochs):
-        for ex in ds:
-            prompt_ids, resp_ids, _ = generate_rollout(cfg, ex[cfg.prompt_column])
-            if resp_ids.numel() == 0:
-                continue
+                # 教师侧保持不变：用 transformers 计算逐 token logprob
+                teacher_logps_list = []
+                with torch.no_grad():
+                    for i in range(0, batch.full_ids.size(0), train_micro_batch_size):
+                        t_logps = get_response_logprobs(
+                            teacher_model,
+                            batch.full_ids[i : i + train_micro_batch_size],
+                            batch.full_attention_mask[i : i + train_micro_batch_size],
+                            batch.prompt_len,
+                        )
+                        teacher_logps_list.append(t_logps)
+                teacher_logps = torch.cat(teacher_logps_list, dim=0)
 
-            loss, kl_est = get_opd_loss(cfg, prompt_ids, resp_ids)
-            (loss / cfg.grad_accum_steps).backward()
-
-            running_kl += kl_est.item(); running_n += 1
-            micro_step += 1
-
-            if micro_step % cfg.grad_accum_steps == 0:
-                torch.nn.utils.clip_grad_norm_(trainable_params, cfg.max_grad_norm)
-                optimizer.step()
+                # 学生侧反向传播更新（仅更新 LoRA 或全量可训练参数）
+                student_model.train()
                 optimizer.zero_grad()
-                global_step += 1
 
-                print(f"[epoch {epoch}] step {global_step} | reverse_kl {running_kl/running_n:.4f} "
-                      f"| resp_len {resp_ids.numel()}")
-                running_kl, running_n = 0.0, 0
+                total_tokens = batch.response_mask.sum().clamp(min=1.0)
+                total_loss_val = 0.0
+                total_kl_val = 0.0
 
-                if cfg.save_steps and global_step % cfg.save_steps == 0:
-                    save_student_lora(cfg)
-                if cfg.max_steps and global_step >= cfg.max_steps:
-                    save_student_lora(cfg); return
+                for i in range(0, batch.full_ids.size(0), train_micro_batch_size):
+                    mb_ids = batch.full_ids[i : i + train_micro_batch_size]
+                    mb_attn = batch.full_attention_mask[i : i + train_micro_batch_size]
+                    mb_resp_mask = batch.response_mask[i : i + train_micro_batch_size]
+                    mb_teacher_logps = teacher_logps[i : i + train_micro_batch_size]
 
-    if micro_step % cfg.grad_accum_steps != 0:
-        torch.nn.utils.clip_grad_norm_(trainable_params, cfg.max_grad_norm)
-        optimizer.step(); optimizer.zero_grad()
+                    mb_student_logps = get_response_logprobs(
+                        student_model, mb_ids, mb_attn, batch.prompt_len
+                    )
 
-    save_student_lora(cfg)
+                    advantage = (mb_teacher_logps - mb_student_logps).detach()
+                    loss = (
+                        -(kl_coef * advantage * mb_student_logps * mb_resp_mask).sum()
+                        / total_tokens
+                    )
+                    loss.backward()
+
+                    with torch.no_grad():
+                        total_loss_val += loss.item()
+                        approx_kl = (
+                            (mb_student_logps - mb_teacher_logps) * mb_resp_mask
+                        ).sum().item() / total_tokens.item()
+                        total_kl_val += approx_kl
+
+                torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
+                optimizer.step()
+
+                print(
+                    f"[{engine_type}] Epoch {epoch} | Step {step} | "
+                    f"Loss: {total_loss_val:.4f} | Reverse KL: {total_kl_val:.4f}"
+                )
+    finally:
+        rollout_engine.close()
 
 
 if __name__ == "__main__":
-    cfg = OPDConfig(
-        teacher_backend="transformers",
-        dataset_name="open-r1/DAPO-Math-17k-Processed",
-        lr=1e-4,                  # LoRA 从 1e-4 起步，比全量微调的 1e-5 大
-        lora_r=16,
-        lora_alpha=32,
-        lora_dropout=0.05,
-        lora_use_rslora=True,
-        output_dir="./qwen35-0.8b-opd-lora",
+    s_model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3.5-0.8B").to("cuda:0")
+    tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen3.5-0.8B")
+    sample_prompts = [
+        [{"role": "user", "content": "Explain on-policy distillation in one paragraph."}],
+        [{"role": "user", "content": "Write a Python function to compute Fibonacci numbers."}],
+        [{"role": "user", "content": "What is the difference between forward KL and reverse KL?"}],
+        [{"role": "user", "content": "Summarize the benefits of KV caching during LLM decoding."}],
+    ]
+    rollout = TransformersRolloutEngine(
+        student_model=s_model,
+        tokenizer=tokenizer,
+        device="cuda:0",
+        max_new_tokens=512
     )
-    train(cfg)
+    res= rollout.generate(sample_prompts)
+    res = tokenizer.decode(res.full_ids)
+    for r in res:
+        print(r)
+    # train_opd(
+    #     student_model_name="Qwen/Qwen3.5-0.8B",
+    #     teacher_model_name="Qwen/Qwen3.5-2B",
+    #     prompts=sample_prompts,
+    #     engine_type="transformers",  # 切换 "transformers" 或 "vllm"
+    #     use_lora=True,
+    #     rollout_batch_size=8,
+    #     train_micro_batch_size=4,
+    # )
