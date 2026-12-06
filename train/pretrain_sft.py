@@ -36,7 +36,6 @@ def parse_args(argv=None):
     # 数据
     parser.add_argument("--data-path", default="train.jsonl", help="jsonl 数据集路径")
     parser.add_argument("--train-type", default="pretrain", choices=("pretrain", "sft"))
-    parser.add_argument("--model-type", default="text", choices=("text", "vision"))
     parser.add_argument("--max-len", type=int, default=512, help="单条样本最大 token 数")
     parser.add_argument("--num-workers", type=int, default=0, help="DataLoader 进程数")
     # batch / 训练
@@ -66,7 +65,7 @@ def parse_args(argv=None):
     parser.add_argument("--hidden-dim", type=int, default=768)
     parser.add_argument("--kv-heads", type=int, default=4)
     parser.add_argument("--attn-heads", type=int, default=8)
-    parser.add_argument("--intermediate-dim", type=int, default=678 * 3 // 8)
+    parser.add_argument("--intermediate-dim", type=int, default=768 * 3 // 8)
     parser.add_argument("--max-position-embeddings", type=int, default=32 * 1024)
     parser.add_argument("--rope-base", type=float, default=1e6)
     return parser.parse_args(argv)
@@ -87,7 +86,7 @@ def build_model(args):
             rope_base=args.rope_base,
         )
     else:
-        return TextModel(
+        model = TextModel(
             layers=args.layers,
             vocab_size=len(tokenizer),      # 必须用 len()，见 model/tokenizer.py
             kv_heads=args.kv_heads,
@@ -97,6 +96,8 @@ def build_model(args):
             max_position_embeddings=args.max_position_embeddings,
             rope_base=args.rope_base,
         )
+        model.image_config = None
+        return model
 
 def build_dataset(args, image_config):
     if args.train_type == "pretrain":
@@ -215,7 +216,7 @@ def train(args):
                 logger.info(f"step {global_step}/{total_steps} | "
                       f"loss {mean_loss:.4f} | lr {last_lr:.2e} | "
                       f"grad_norm {last_grad_norm:.3f} | "
-                      f"{tokens / max(window, 1e-6):.0f} tok/s", flush=True)
+                      f"{tokens / max(window, 1e-6):.0f} tok/s")
                 last_log = now
 
             if args.save_steps > 0 and global_step % args.save_steps == 0:
