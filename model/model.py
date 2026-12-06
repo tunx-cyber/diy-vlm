@@ -2,6 +2,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import math
+from torch.utils.checkpoint import checkpoint
 from typing import Optional, Tuple, List, Union
 class RMSNorm(torch.nn.Module):
     def __init__(self, dim: int, eps: float=1e-5):
@@ -488,6 +489,7 @@ class Model(nn.Module):
             dropout: float = 0,
         ):
         super().__init__()
+        self.gradient_checkpointing = False
         self.embedding = nn.Embedding(vocab_size,hidden_dim)
         self.dropout = nn.Dropout(dropout)
         self.layers = nn.ModuleList(
@@ -575,13 +577,27 @@ class Model(nn.Module):
         position_embeddings = (self.freqs_cos[start_pos:start_pos + seq_len], self.freqs_sin[start_pos:start_pos + seq_len])
         presents = []
         for layer, past_key_value in zip(self.layers, past_key_values):
-            hidden_states, present = layer(
-                hidden_states,
-                position_embeddings,
-                past_key_value=past_key_value,
-                use_cache=use_cache,
-                attention_mask=attention_mask
-            )
+            if self.gradient_checkpointing and self.training and not use_cache:
+                # 前向不保存中间激活，反向传播时重算
+                def _ckpt_fn(h, cos_t, sin_t, _layer=layer):
+                    out, _ = _layer(h, (cos_t, sin_t), attention_mask=attention_mask)
+                    return out
+                hidden_states = checkpoint(
+                    _ckpt_fn,
+                    hidden_states,
+                    position_embeddings[0],
+                    position_embeddings[1],
+                    use_reentrant=False,
+                )
+                present = None
+            else:
+                hidden_states, present = layer(
+                    hidden_states,
+                    position_embeddings,
+                    past_key_value=past_key_value,
+                    use_cache=use_cache,
+                    attention_mask=attention_mask
+                )
             presents.append(present) # 收集每层的kv cache
         hidden_states = self.norm(hidden_states)
         # 累加 MoE 的 aux loss；用 getattr 兜底，子类忘了定义 aux_loss 也不会崩
