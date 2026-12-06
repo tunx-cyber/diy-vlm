@@ -67,7 +67,7 @@ def parse_args(argv=None):
     parser.add_argument("--hidden-dim", type=int, default=768)
     parser.add_argument("--kv-heads", type=int, default=4)
     parser.add_argument("--attn-heads", type=int, default=8)
-    parser.add_argument("--intermediate-dim", type=int, default=768 * 3 // 8)
+    parser.add_argument("--intermediate-dim", type=int, default=768 * 8 // 3)
     parser.add_argument("--max-position-embeddings", type=int, default=32 * 1024)
     parser.add_argument("--rope-base", type=float, default=1e6)
     return parser.parse_args(argv)
