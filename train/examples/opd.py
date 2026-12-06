@@ -26,7 +26,7 @@ class OPDConfig:
 
     max_new_tokens: int = 512
     temperature: float = 1.0
-    top_p: float = 0.95
+    top_p: float = 1.0
     enable_thinking: bool = False
 
     lr: float = 1e-4                      # LoRA 通常比全量微调 lr 大 10x 左右
@@ -108,7 +108,7 @@ def init_teacher_student(cfg: OPDConfig):
             for p in teacher_model.parameters():
                 p.requires_grad = False
             print("编译教师模型计算图")
-            torch.compile(teacher_model)
+            teacher_model = torch.compile(teacher_model)
             print("编译完成")
     elif cfg.teacher_backend == "vllm":
         if teacher_client is None:
@@ -147,6 +147,12 @@ def generate_rollout(cfg: OPDConfig, prompt_text: str):
     inputs = build_inputs(prompt_text, cfg)
     prompt_len = inputs.input_ids.shape[1]
 
+    # Reverse-KL PG 是用“当前学生分布”的采样做单样本估计，采样和重新打分必须是同一个分布。
+    # 因此这里显式关掉 top_k / top_p 截断和重复惩罚，只用 temperature=1 的原始分布。
+    if cfg.temperature != 1.0 or cfg.top_p != 1.0:
+        raise ValueError(
+            "OPD 策略梯度要求采样分布与打分分布一致：请保持 temperature=1.0、top_p=1.0")
+
     was_training = student_model.training
     student_model.eval()
     out = student_model.generate(
@@ -155,6 +161,8 @@ def generate_rollout(cfg: OPDConfig, prompt_text: str):
         do_sample=True,
         temperature=cfg.temperature,
         top_p=cfg.top_p,
+        top_k=0,
+        repetition_penalty=1.0,
         pad_token_id=tokenizer.pad_token_id,
         eos_token_id=tokenizer.eos_token_id,
     )
@@ -171,9 +179,9 @@ def generate_rollout(cfg: OPDConfig, prompt_text: str):
 # ============================================================
 @torch.no_grad()
 def _teacher_logprobs_transformers(full_ids: torch.Tensor, prompt_len: int):
-    t_device = teacher_model.device
+    t_device = next(teacher_model.parameters()).device
     ids = full_ids.unsqueeze(0).to(t_device)
-    logits = teacher_model(input_ids=ids).logits
+    logits = teacher_model(input_ids=ids, use_cache=False).logits
     resp_logits = logits[:, prompt_len - 1: -1, :]
     return F.log_softmax(resp_logits.float(), dim=-1).squeeze(0)
 
@@ -214,16 +222,41 @@ def get_teacher_log_prob(cfg, full_ids, resp_ids, prompt_len):
 # 5. OPD Loss
 # ============================================================
 def get_opd_loss(cfg: OPDConfig, prompt_ids: torch.Tensor, resp_ids: torch.Tensor):
+    """单样本 Reverse-KL 策略梯度代理损失。
+
+    返回 (loss, kl_est)：
+      - loss 是用于 backward 的代理损失，数值本身不是 KL；
+      - kl_est = mean(log p_student(y) - log p_teacher(y)) 只在日志里做
+        Reverse KL 的单样本估计，不参与求导。
+    """
     prompt_len = prompt_ids.shape[0]
     full_ids = torch.cat([prompt_ids, resp_ids], dim=0)
 
-    s_logits = student_model(input_ids=full_ids.unsqueeze(0)).logits
+    # rollout 是在 eval 模式下采样的，这里打分也必须关掉 dropout，
+    # 否则采样分布和重新计算的 logprob 不是同一个策略分布。
+    was_training = student_model.training
+    student_model.eval()
+    try:
+        s_logits = student_model(
+            input_ids=full_ids.unsqueeze(0), use_cache=False).logits
+    finally:
+        if was_training:
+            student_model.train()
     s_resp_logits = s_logits[:, prompt_len - 1: -1, :]
     s_log_probs = F.log_softmax(s_resp_logits.float(), dim=-1)
-    s_token_logp = s_log_probs.gather(-1, resp_ids.unsqueeze(0).unsqueeze(-1)).squeeze(-1).squeeze(0)
+    s_token_logp = s_log_probs.gather(
+        -1, resp_ids.unsqueeze(0).unsqueeze(-1)).squeeze(-1).squeeze(0)
 
-    t_token_logp = get_teacher_log_prob(cfg, full_ids, resp_ids, prompt_len)
-    return (s_token_logp - t_token_logp).mean()
+    t_token_logp = get_teacher_log_prob(cfg, full_ids, resp_ids, prompt_len).detach()
+
+    # 关键：teacher logp 必须 stop-grad，且它是 advantage 系数而不是直接减掉的常数。
+    # loss = -stopgrad(log q - log p) * log p，其梯度才是 Reverse KL 的策略梯度。
+    advantage = t_token_logp - s_token_logp.detach()
+    loss = -(advantage * s_token_logp).mean()
+
+    with torch.no_grad():
+        kl_est = (s_token_logp - t_token_logp).mean()
+    return loss, kl_est
 
 
 # ============================================================
@@ -259,10 +292,10 @@ def train(cfg: Optional[OPDConfig] = None):
             if resp_ids.numel() == 0:
                 continue
 
-            loss = get_opd_loss(cfg, prompt_ids, resp_ids)
+            loss, kl_est = get_opd_loss(cfg, prompt_ids, resp_ids)
             (loss / cfg.grad_accum_steps).backward()
 
-            running_kl += loss.item(); running_n += 1
+            running_kl += kl_est.item(); running_n += 1
             micro_step += 1
 
             if micro_step % cfg.grad_accum_steps == 0:
