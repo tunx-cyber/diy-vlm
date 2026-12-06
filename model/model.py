@@ -436,7 +436,10 @@ class DecoderBlock(nn.Module):
             intermediate_dim:int,
             norm_eps: float = 1e-6,
             dropout: float = 0,
-
+            use_moe: bool = False,
+            num_experts: int = 4,
+            activated_experts: int = 1,
+            router_aux_loss_coef: float = 5e-4
         ):
         super().__init__()
         self.attention = Attention(
@@ -448,7 +451,16 @@ class DecoderBlock(nn.Module):
         )
         self.pre_norm = RMSNorm(hidden_dim,eps=norm_eps)
         self.post_attention_norm = RMSNorm(hidden_dim,eps=norm_eps)
-        self.mlp = FeedForward(hidden_size=hidden_dim,intermediate_size=intermediate_dim)
+        if use_moe:
+            self.mlp = MOEFeedForward(
+                hidden_size=hidden_dim,
+                num_experts=num_experts,
+                activated_experts=activated_experts,
+                intermediate_size=intermediate_dim,
+                router_aux_loss_coef=router_aux_loss_coef
+            )
+        else:
+            self.mlp = FeedForward(hidden_size=hidden_dim,intermediate_size=intermediate_dim)
 
 
     def forward(
@@ -487,6 +499,10 @@ class Model(nn.Module):
             rope_scaling = None,
             norm_eps: float = 1e-6,
             dropout: float = 0,
+            use_moe: bool = False,
+            num_experts: int = 4,
+            activated_experts: int = 1,
+            router_aux_loss_coef: float = 5e-4
         ):
         super().__init__()
         self.gradient_checkpointing = False
@@ -500,7 +516,11 @@ class Model(nn.Module):
                 hidden_dim=hidden_dim,
                 intermediate_dim=intermediate_dim,
                 norm_eps=norm_eps,
-                dropout=dropout
+                dropout=dropout,
+                use_moe=use_moe,
+                num_experts=num_experts,
+                activated_experts=activated_experts,
+                router_aux_loss_coef=router_aux_loss_coef
             )
             for l in range(layers)
         )
@@ -632,6 +652,10 @@ class TextModel(nn.Module):
             rope_scaling = None,
             norm_eps: float = 1e-6,
             dropout: float = 0,
+            use_moe: bool = False,
+            num_experts: int = 4,
+            activated_experts: int = 1,
+            router_aux_loss_coef: float = 5e-4
         ):
         super().__init__()
         self.model = Model(
@@ -645,7 +669,11 @@ class TextModel(nn.Module):
             rope_base=rope_base,
             rope_scaling=rope_scaling,
             norm_eps=norm_eps,
-            dropout=dropout
+            dropout=dropout,
+            use_moe=use_moe,
+            num_experts=num_experts,
+            activated_experts=activated_experts,
+            router_aux_loss_coef=router_aux_loss_coef
         )
         self.model_head = nn.Linear(hidden_dim,vocab_size,bias=False)
 
@@ -785,12 +813,18 @@ class VisionModel(TextModel):
             rope_scaling = None,
             norm_eps: float = 1e-6,
             dropout: float = 0,
+            use_moe: bool = False,
+            num_experts: int = 4,
+            activated_experts: int = 1,
+            router_aux_loss_coef: float = 5e-4
         ):
         super().__init__(
             layers=layers, vocab_size=vocab_size, kv_heads=kv_heads, attn_heads=attn_heads,
             hidden_dim=hidden_dim, intermediate_dim=intermediate_dim,
             max_position_embeddings=max_position_embeddings, rope_base=rope_base,
             rope_scaling=rope_scaling, norm_eps=norm_eps, dropout=dropout,
+            use_moe=use_moe, num_experts=num_experts, activated_experts=activated_experts,
+            router_aux_loss_coef=router_aux_loss_coef
         )
         self.image_token_id = image_token_id
         # 纯 PyTorch 的视觉塔，权重直接从 safetensors 读，不经过 transformers
