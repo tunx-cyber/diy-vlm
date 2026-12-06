@@ -108,10 +108,12 @@ class PretrainDataset(ChatDatasetBase):
     """
 
     def process_one_sample(self, sample: dict):
+        bos, _ = chat_markers(self.tokenizer)
         if "messages" in sample:
             res = apply_chat_template(sample["messages"], sample.get("tools"),
                                       tokenizer=self.tokenizer)
             text, images = res["inputs"], res["pixel_vals"]
+            text = text[len(f"{bos}assistant\n"):]
         elif "text" in sample:
             text, images = sample["text"], []
         else:
@@ -128,8 +130,9 @@ class SFTDataset(ChatDatasetBase):
 
     def __init__(self, data_path: str, tokenizer, max_len: int, image_config=None):
         super().__init__(data_path, tokenizer, max_len, image_config)
-        self.bos_id = tokenizer("<|im_start|>assistant\n", add_special_tokens=False).input_ids
-        self.eos_id = tokenizer("<|im_end|>\n", add_special_tokens=False).input_ids
+        bos, eos = chat_markers(tokenizer=tokenizer)
+        self.bos_id = tokenizer(f"{bos}assistant\n", add_special_tokens=False).input_ids
+        self.eos_id = tokenizer(f"{eos}\n", add_special_tokens=False).input_ids
         if not self.bos_id or not self.eos_id:
             raise ValueError("assistant 的起始/结束标记分词为空，检查 tokenizer")
 
@@ -154,8 +157,8 @@ class SFTDataset(ChatDatasetBase):
     def process_one_sample(self, sample: dict):
         res = apply_chat_template(sample["messages"], sample.get("tools"),
                                   tokenizer=self.tokenizer)
-        bos, _ = chat_markers(self.tokenizer)
-        ids = self.encode_text(res["inputs"][len(f"{bos}assistant\n"):])
+        
+        ids = self.encode_text(res["inputs"])
         labels = self.generate_labels(ids)
         return self.build_sample(ids, labels, self.to_pixel_values(res["pixel_vals"]))
 
