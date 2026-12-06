@@ -20,34 +20,13 @@ import torch
 # 直接 `python infer/simple_infer.py` 时把项目根目录加进 sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from model.model import VisionModel
-from model.tokenizer import tokenizer, vocab_size
+from model.tokenizer import tokenizer
+from train.utils import load_model_from_checkpoint
 
 
-def load_model(ckpt_path: str, device: str) -> VisionModel:
-    """从训练脚本存下的 ckpt 里恢复文本模型。
-    """
-    state = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-    cfg = (state.get("extra") or {}).get("train_args", {})
-    model = VisionModel(
-        vision_model_path="google/siglip2-base-patch32-256",
-        image_token_id=tokenizer.convert_tokens_to_ids("<|image_pad|>"),
-        layers=cfg.get("layers", 8),
-        vocab_size=vocab_size,
-        kv_heads=cfg.get("kv_heads", 8),
-        attn_heads=cfg.get("attn_heads", 32),
-        hidden_dim=cfg.get("hidden_dim", 512),
-        intermediate_dim=cfg.get("intermediate_dim", 512 * 3 // 8),
-        max_position_embeddings=cfg.get("max_position_embeddings", 16 * 1024),
-        rope_base=cfg.get("rope_base", 1e6),
-    )
-    missing, unexpected = model.load_state_dict(state["model"], strict=False)
-    bad = [k for k in missing if not k.startswith("vision_encoder.")]
-    if bad:
-        raise RuntimeError(f"ckpt 与模型结构不匹配，缺少 {bad[:5]}（共 {len(bad)} 个）")
-    if unexpected:
-        raise RuntimeError(f"ckpt 里有多余权重 {unexpected[:5]}")
-    return model.to(device).eval()
+def load_model(ckpt_path: str, device: str):
+    """从 ckpt 内置的 model_config 重建模型，无需手写网络超参。"""
+    return load_model_from_checkpoint(ckpt_path, device=device)
 
 
 def pick_device(requested: str = "auto") -> str:
@@ -117,7 +96,7 @@ class TextStreamer:
 
 
 def stream_generate(
-    model: VisionModel,
+    model,
     prompt: str,
     device: str = "cuda:0",
     max_new_tokens: int = 256,

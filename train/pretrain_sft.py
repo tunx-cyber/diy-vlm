@@ -24,11 +24,13 @@ from torch.utils.data import DataLoader
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from data.make_dataset import PretrainDataset, SFTDataset, collate_fn
-from model.model import VisionModel, TextModel
+from model.config import ModelConfig
 from model.template import IMAGE_PAD_TOKEN
 from model.tokenizer import tokenizer
-from train.utils import (count_parameters, get_lr, load_checkpoint, pick_device,
-                         resolve_autocast, save_checkpoint, setup_seed, setup_logger)
+from train.utils import (CONFIG_VERSION, build_model_from_config, count_parameters,
+                         get_lr, image_config_to_dict, load_checkpoint,
+                         normalize_vision_path, pick_device, resolve_autocast,
+                         save_checkpoint, setup_seed, setup_logger)
 
 
 def parse_args(argv=None):
@@ -71,33 +73,35 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def build_model(args):
+def build_model_config(args) -> dict:
+    """根据训练参数生成完整的模型配置；建模和存 ckpt 共用同一份。"""
+    config = ModelConfig(
+        layers=args.layers,
+        vocab_size=len(tokenizer),      # 必须用 len()，见 model/tokenizer.py
+        kv_heads=args.kv_heads,
+        attn_heads=args.attn_heads,
+        hidden_dim=args.hidden_dim,
+        intermediate_dim=args.intermediate_dim,
+        max_position_embeddings=args.max_position_embeddings,
+        rope_base=args.rope_base,
+    ).to_dict()
+    config["config_version"] = CONFIG_VERSION
+    config["model_type"] = args.model_type
+    config["image_config"] = None
+
     if args.model_type == "vision":
-        return VisionModel(
-            vision_model_path=args.vision_model_path,
-            image_token_id=tokenizer.convert_tokens_to_ids(IMAGE_PAD_TOKEN),
-            layers=args.layers,
-            vocab_size=len(tokenizer),      # 必须用 len()，见 model/tokenizer.py
-            kv_heads=args.kv_heads,
-            attn_heads=args.attn_heads,
-            hidden_dim=args.hidden_dim,
-            intermediate_dim=args.intermediate_dim,
-            max_position_embeddings=args.max_position_embeddings,
-            rope_base=args.rope_base,
-        )
-    else:
-        model = TextModel(
-            layers=args.layers,
-            vocab_size=len(tokenizer),      # 必须用 len()，见 model/tokenizer.py
-            kv_heads=args.kv_heads,
-            attn_heads=args.attn_heads,
-            hidden_dim=args.hidden_dim,
-            intermediate_dim=args.intermediate_dim,
-            max_position_embeddings=args.max_position_embeddings,
-            rope_base=args.rope_base,
-        )
-        model.image_config = None
-        return model
+        config["vision_model_path"] = normalize_vision_path(args.vision_model_path)
+        config["image_token_id"] = tokenizer.convert_tokens_to_ids(IMAGE_PAD_TOKEN)
+    return config
+
+
+def build_model(args):
+    model_config = build_model_config(args)
+    model = build_model_from_config(model_config)
+    if args.model_type == "vision":
+        # 视觉预处理参数来自视觉塔的 preprocessor_config.json，一并存进 ckpt
+        model_config["image_config"] = image_config_to_dict(model.image_config)
+    return model, model_config
 
 def build_dataset(args, image_config):
     if args.train_type == "pretrain":
@@ -115,7 +119,8 @@ def train(args):
     logger = setup_logger("pretrain_sft", args.log_file)
     logger.info(args)
 
-    model = build_model(args).to(device)
+    model, model_config = build_model(args)
+    model = model.to(device)
     model.train()   # VisionModel.train() 会把冻结的视觉塔重新压回 eval
 
     dataset = build_dataset(args, model.image_config)
@@ -223,7 +228,8 @@ def train(args):
                 path = os.path.join(args.save_dir, f"step_{global_step}.pt")
                 save_checkpoint(path, model, optimizer, scaler,
                                 step=global_step, epoch=epoch,
-                                extra={"train_args": vars(args)})
+                                extra={"train_args": vars(args)},
+                                model_config=model_config)
                 logger.info(f"[info] 已保存 {path}")
 
     # 最后一个不完整的累积窗口也要更新，否则末尾几个 micro-batch 白算
@@ -234,7 +240,8 @@ def train(args):
     final_path = os.path.join(args.save_dir, "final.pt")
     save_checkpoint(final_path, model, optimizer, scaler,
                     step=global_step, epoch=args.epochs,
-                    extra={"train_args": vars(args)})
+                    extra={"train_args": vars(args)},
+                    model_config=model_config)
     elapsed = time.perf_counter() - started
     logger.info(f"[done] {global_step} 个优化步，耗时 {elapsed / 60:.1f} min，"
           f"最后 loss {last_mean_loss:.4f}")
