@@ -9,6 +9,7 @@
     python infer/simple_infer.py --ckpt 200.pth --greedy --device cuda
 """
 import argparse
+import json
 import os
 import queue
 import sys
@@ -20,6 +21,7 @@ import torch
 # 直接 `python infer/simple_infer.py` 时把项目根目录加进 sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from model.template import apply_chat_template
 from model.tokenizer import tokenizer
 from train.utils import load_model_from_checkpoint
 
@@ -37,6 +39,27 @@ def pick_device(requested: str = "auto") -> str:
     if torch.backends.mps.is_available():
         return "mps"
     return "cpu"
+
+
+def messages_to_prompt(messages_arg: str) -> str:
+    """把 --messages 参数解析成对话列表，再用 apply_chat_template 渲染成 prompt。
+
+    messages_arg 支持两种形式：
+    - 直接传 JSON 字符串，例如 '[{"role":"user","content":"你好"}]'
+    - 传一个存在的文件路径，文件内容为 JSON 数组（list[dict]）
+    """
+    data = messages_arg
+    if os.path.isfile(messages_arg):
+        with open(messages_arg, encoding="utf-8") as f:
+            data = f.read()
+    try:
+        messages = json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"--messages 既不是合法 JSON，也不是存在的文件: {messages_arg!r}"
+        ) from exc
+    res = apply_chat_template(messages, add_generation_prompt=True, tokenizer=tokenizer)
+    return res["inputs"]
 
 
 class TextStreamer:
@@ -166,7 +189,10 @@ def stream_generate(
 def main():
     parser = argparse.ArgumentParser(description="KV Cache 流式推理")
     parser.add_argument("--ckpt", default="200.pth", help="权重路径")
-    parser.add_argument("--prompt", default="<im_start>assistant\nonce upon a time")
+    parser.add_argument("--prompt", default="你好")
+    parser.add_argument("--messages", default=None,
+                        help="对话消息（JSON 字符串或 JSON 文件路径），用 apply_chat_template 渲染 prompt；"
+                             "提供时优先于 --prompt")
     parser.add_argument("--max-new-tokens", type=int, default=256)
     parser.add_argument("--temperature", type=float, default=0.85)
     parser.add_argument("--top-p", type=float, default=0.85)
@@ -182,9 +208,10 @@ def main():
 
     device = pick_device(args.device)
     model = load_model(args.ckpt, device)
+    prompt = messages_to_prompt(args.messages) if args.messages else args.prompt
     stream_generate(
         model,
-        args.prompt,
+        prompt,
         device=device,
         max_new_tokens=args.max_new_tokens,
         temperature=args.temperature,
