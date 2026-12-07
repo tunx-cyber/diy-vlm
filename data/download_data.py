@@ -17,6 +17,7 @@ baai_dataset_names=[
     "BAAI/IndustryCorpus2_technology_scientific_research",
     "BAAI/IndustryCorpus2_finance_economics",
     "BAAI/IndustryCorpus2_computer_programming_code",
+    # TODO CCI
 ]
 
 openbmb_dataset_names = [
@@ -155,3 +156,38 @@ def dl_baai_ds(text_output_path="baai_data.jsonl"):
                     )
                 if i > limit:
                     break
+
+def dl_fineweb_chinese(text_output_path="fineweb.jsonl"):
+    CACHE_DIR = "hf_data/"
+    limit = 1000000
+    ds_name="Mxode/Fineweb-Edu-Chinese-V2.1-merged-score4_5"
+    ds = load_dataset(ds_name,'0-399', streaming=True, cache_dir=CACHE_DIR, split="train")
+    with open(text_output_path, "a", encoding="utf-8") as f:
+        for i, item in enumerate(ds):
+            if (i+1) % 500==0:
+                print(f"{ds_name}: {i+1}/{limit}")
+            f.write(
+                    json.dumps(
+                        {"text": item["text"]},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+            if i > limit:
+                break
+    ds_name = "opencsg/Fineweb-Edu-Chinese-V2.3"
+
+    ds = load_dataset(ds_name,'alpaca', streaming=True, cache_dir="hf_data/", split="train_alpaca")
+    with open("sft.jsonl", "a", encoding="utf-8") as f:
+        for i, item in enumerate(ds):
+            if (i+1) % 500==0:
+                print(f"{ds_name}: {i+1}")
+            f.write(
+                    json.dumps(
+                        {"messages": [
+                            {"role": "user", "content": f"{item['input']}"},
+                            {"role": "assistant", "content": f"{item['output']}"}]},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
