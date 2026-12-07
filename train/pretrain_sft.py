@@ -3,7 +3,7 @@
 要点：
 - 混合精度：bf16 不需要 loss scaling；fp16 自动配 GradScaler；--dtype auto 自动挑
 - 梯度累积：--accumulation-steps N，每 N 个 micro-batch 才更新一次参数
-- 梯度裁剪 / warmup + 余弦学习率 / 定期存 ckpt / --resume-from 续训
+- 梯度裁剪 / warmup + 余弦学习率 / 定期存 ckpt / --resume-from 续训 / --load-from 只加载模型权重
 
 用法:
     python train/pretrain_sft.py --train-type sft --data-path sft_process.jsonl \
@@ -36,16 +36,16 @@ from train.utils import (CONFIG_VERSION, build_model_from_config, count_paramete
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="预训练 / SFT（纯 PyTorch 训练循环）")
     # 数据
-    parser.add_argument("--data-path", default="train.jsonl", help="jsonl 数据集路径")
+    parser.add_argument("--data-path", default="fineweb.jsonl", help="jsonl 数据集路径")
     parser.add_argument("--train-type", default="pretrain", choices=("pretrain", "sft"))
-    parser.add_argument("--max-len", type=int, default=512, help="单条样本最大 token 数")
+    parser.add_argument("--max-len", type=int, default=2048, help="单条样本最大 token 数")
     parser.add_argument("--num-workers", type=int, default=0, help="DataLoader 进程数")
     # batch / 训练
-    parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=32, help="每张卡的 micro-batch")
     parser.add_argument("--accumulation-steps", type=int, default=8,
                         help="梯度累积的 micro-batch 数；等效 batch = batch_size * 该值")
-    parser.add_argument("--lr", type=float, default=5e-5)
+    parser.add_argument("--lr", type=float, default=5e-4)
     parser.add_argument("--min-lr-ratio", type=float, default=0.1, help="余弦退火的下限比例")
     parser.add_argument("--warmup-steps", type=int, default=16)
     parser.add_argument("--weight-decay", type=float, default=0.01)
@@ -54,12 +54,14 @@ def parse_args(argv=None):
     parser.add_argument("--device", default="auto", help="auto/cuda/cpu/mps")
     parser.add_argument("--seed", type=int, default=42)
     # 日志 / 存档
-    parser.add_argument("--log-steps", type=int, default=8, help="每多少个优化步打一次日志")
+    parser.add_argument("--log-steps", type=int, default=10, help="每多少个优化步打一次日志")
     parser.add_argument("--log-file", type=str, default="train.log", help="日志输出文件")
-    parser.add_argument("--save-steps", type=int, default=200,
+    parser.add_argument("--save-steps", type=int, default=1000,
                         help="每多少个优化步存一次；<=0 只在训练结束存")
     parser.add_argument("--save-dir", default="checkpoints")
-    parser.add_argument("--resume-from", default=None, help="从哪个 ckpt 续训")
+    parser.add_argument("--resume-from", default=None, help="从哪个 ckpt 续训（恢复 optimizer/scaler/step）")
+    parser.add_argument("--load-from", default=None,
+                        help="从哪个 ckpt 只加载模型权重，不恢复优化器与训练进度")
     # 模型结构
     parser.add_argument("--model-type", default="text", choices=("text", "vision"))
     parser.add_argument("--vision-model-path", default="google/siglip2-base-patch32-256")
@@ -123,6 +125,11 @@ def train(args):
     model = model.to(device)
     model.train()   # VisionModel.train() 会把冻结的视觉塔重新压回 eval
 
+    if args.load_from:
+        # 只加载模型权重：不恢复 optimizer / scaler / step / epoch，从头开始训练
+        load_checkpoint(args.load_from, model, map_location=device)
+        logger.info(f"[info] 已从 {args.load_from} 加载模型权重（仅权重，不续训）")
+
     dataset = build_dataset(args, model.image_config)
     loader = DataLoader(
         dataset,
@@ -169,7 +176,7 @@ def train(args):
         scaler.unscale_(optimizer)
         grad_norm = torch.nn.utils.clip_grad_norm_(trainable, args.max_norm)
         lr = get_lr(global_step, total_steps, args.lr,
-                    warmup_steps=args.warmup_steps, min_lr_ratio=args.min_lr_ratio)
+                    warmup_steps=args.warmup_steps)
         for group in optimizer.param_groups:
             group["lr"] = lr
         scaler.step(optimizer)
