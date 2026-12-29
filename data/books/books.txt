@@ -1,0 +1,790 @@
+# 文学 / 中国古典诗文与思想
+诗经
+楚辞
+论语
+孟子
+庄子
+荀子
+韩非子
+左传
+战国策
+史记
+汉书
+世说新语
+昭明文选
+乐府诗集
+唐诗三百首
+宋词三百首
+元曲三百首
+古文观止
+陶渊明集
+李太白全集
+杜诗详注
+东坡乐府
+稼轩长短句
+纳兰词
+浮生六记
+陶庵梦忆
+
+# 文学 / 中国古典小说与戏剧
+山海经
+搜神记
+唐宋传奇集
+三国演义
+水浒传
+西游记
+红楼梦
+金瓶梅词话
+封神演义
+东周列国志
+聊斋志异
+儒林外史
+镜花缘
+老残游记
+官场现形记
+二十年目睹之怪现状
+喻世明言
+警世通言
+醒世恒言
+初刻拍案惊奇
+西厢记
+牡丹亭
+长生殿
+桃花扇
+窦娥冤
+
+# 文学 / 中国现当代作品
+呐喊
+彷徨
+朝花夕拾
+野草
+故事新编
+子夜
+骆驼祥子
+四世同堂
+茶馆
+边城
+湘行散记
+雷雨
+围城
+人·兽·鬼
+倾城之恋
+金锁记
+呼兰河传
+生死场
+城南旧事
+背影
+雅舍小品
+文化苦旅
+白鹿原
+平凡的世界
+活着
+许三观卖血记
+百合花
+我与地坛
+受戒
+黄金时代
+长恨歌
+尘埃落定
+额尔古纳河右岸
+繁花
+射雕英雄传
+天龙八部
+三体
+球状闪电
+流浪地球
+艾青诗选
+顾城诗全集
+海子诗全集
+
+# 文学 / 世界经典与现代小说
+The Iliad
+The Odyssey
+The Aeneid
+The Divine Comedy
+The Decameron
+The Canterbury Tales
+Don Quixote
+Hamlet
+King Lear
+Macbeth
+Othello
+Romeo and Juliet
+Shakespeare's Sonnets
+Paradise Lost
+Faust
+Pride and Prejudice
+Jane Eyre
+Wuthering Heights
+Great Expectations
+A Tale of Two Cities
+Middlemarch
+Moby-Dick
+The Adventures of Huckleberry Finn
+Walden
+Leaves of Grass
+The Scarlet Letter
+Les Misérables
+Madame Bovary
+The Count of Monte Cristo
+War and Peace
+Anna Karenina
+Crime and Punishment
+The Brothers Karamazov
+Fathers and Sons
+The Cherry Orchard
+In Search of Lost Time
+Ulysses
+Mrs Dalloway
+To the Lighthouse
+The Metamorphosis
+The Trial
+The Stranger
+The Plague
+The Great Gatsby
+The Sound and the Fury
+The Old Man and the Sea
+The Grapes of Wrath
+Invisible Man
+Beloved
+To Kill a Mockingbird
+One Hundred Years of Solitude
+Love in the Time of Cholera
+Ficciones
+Pedro Páramo
+Things Fall Apart
+Season of Migration to the North
+Midnight's Children
+The God of Small Things
+The Tale of Genji
+Kokoro
+Snow Country
+The Remains of the Day
+The Arabian Nights
+The Mahabharata
+The Ramayana
+
+# 文学 / 科幻、推理与幻想
+Frankenstein
+The Time Machine
+The War of the Worlds
+Brave New World
+Nineteen Eighty-Four
+Animal Farm
+Fahrenheit 451
+Foundation
+Dune
+The Left Hand of Darkness
+The Dispossessed
+Solaris
+The Martian Chronicles
+Neuromancer
+Stories of Your Life and Others
+Exhalation
+The Adventures of Sherlock Holmes
+The Hound of the Baskervilles
+Murder on the Orient Express
+And Then There Were None
+The Hobbit
+The Lord of the Rings
+Alice's Adventures in Wonderland
+The Little Prince
+
+# 文学 / 理论、批评与写作
+文心雕龙
+诗品
+沧浪诗话
+人间词话
+谈艺录
+管锥编
+中国文学史
+中国小说史略
+中国现代文学三十年
+美的历程
+谈美
+修辞学发凡
+Poetics
+The Art of Fiction
+Anatomy of Criticism
+Mimesis: The Representation of Reality in Western Literature
+The Hero with a Thousand Faces
+Literary Theory: An Introduction
+The Dialogic Imagination
+Aspects of the Novel
+A Room of One's Own
+The Elements of Style
+On Writing Well
+Bird by Bird
+
+# 计算机 / 计算原理与算法
+计算机科学导论
+计算机组成原理
+数据结构
+算法竞赛入门经典
+计算机程序设计艺术
+Code: The Hidden Language of Computer Hardware and Software
+The Elements of Computing Systems
+Computer Science: An Interdisciplinary Approach
+Structure and Interpretation of Computer Programs
+Introduction to Algorithms
+Algorithms
+Algorithm Design
+The Algorithm Design Manual
+Algorithms in C
+Algorithms on Strings, Trees, and Sequences
+Data Structures and Algorithm Analysis in C++
+Data Structures and Algorithms in Python
+Purely Functional Data Structures
+Combinatorial Optimization: Algorithms and Complexity
+Randomized Algorithms
+Approximation Algorithms
+Computational Geometry: Algorithms and Applications
+Introduction to the Theory of Computation
+Introduction to Automata Theory, Languages, and Computation
+Computers and Intractability
+Computational Complexity: A Modern Approach
+Elements of Information Theory
+Introduction to Data Compression
+
+# 计算机 / 编程语言、编译与工具
+C程序设计
+Python编程：从入门到实践
+The C Programming Language
+C Primer Plus
+C++ Primer
+Effective C++
+Effective Modern C++
+The C++ Programming Language
+Fluent Python
+Effective Python
+Python Cookbook
+Effective Java
+Java Concurrency in Practice
+JavaScript: The Definitive Guide
+Eloquent JavaScript
+The Go Programming Language
+The Rust Programming Language
+Programming Rust
+Real World Haskell
+The Little Schemer
+Practical Common Lisp
+Concepts, Techniques, and Models of Computer Programming
+Types and Programming Languages
+Compilers: Principles, Techniques, and Tools
+Modern Compiler Implementation in C
+Engineering a Compiler
+Crafting Interpreters
+Programming Language Pragmatics
+Pro Git
+
+# 计算机 / 体系结构与操作系统
+深入理解Java虚拟机
+程序员的自我修养：链接、装载与库
+计算机体系结构基础
+Computer Systems: A Programmer's Perspective
+Computer Organization and Design
+Computer Architecture: A Quantitative Approach
+Digital Design and Computer Architecture
+Operating Systems: Three Easy Pieces
+Modern Operating Systems
+Operating System Concepts
+The Design and Implementation of the FreeBSD Operating System
+Linux Kernel Development
+The Linux Programming Interface
+Advanced Programming in the UNIX Environment
+The Design of the UNIX Operating System
+The Art of UNIX Programming
+Systems Performance
+Linkers and Loaders
+The Garbage Collection Handbook
+The Art of Multiprocessor Programming
+C++ Concurrency in Action
+Introduction to Parallel Computing
+Programming Massively Parallel Processors
+A Primer on Memory Consistency and Cache Coherence
+
+# 计算机 / 网络、分布式系统与数据库
+计算机网络
+数据库系统概论
+Computer Networking: A Top-Down Approach
+TCP/IP Illustrated, Volume 1
+UNIX Network Programming, Volume 1
+Computer Networks: A Systems Approach
+High Performance Browser Networking
+Distributed Systems: Concepts and Design
+Distributed Algorithms
+Designing Data-Intensive Applications
+Database System Concepts
+Database Management Systems
+Database Internals
+Transaction Processing: Concepts and Techniques
+Readings in Database Systems
+SQL Antipatterns
+High Performance MySQL
+Redis设计与实现
+Fundamentals of Data Engineering
+Streaming Systems
+Site Reliability Engineering
+The Site Reliability Workbook
+Release It!
+Designing Distributed Systems
+Building Microservices
+
+# 计算机 / 软件工程与应用
+软件工程导论
+人月神话
+Code Complete
+The Pragmatic Programmer
+Clean Code
+Clean Architecture
+Refactoring: Improving the Design of Existing Code
+Design Patterns: Elements of Reusable Object-Oriented Software
+Domain-Driven Design
+Patterns of Enterprise Application Architecture
+A Philosophy of Software Design
+Working Effectively with Legacy Code
+Test Driven Development: By Example
+The Art of Software Testing
+Software Engineering at Google
+Continuous Delivery
+The Design of Everyday Things
+The Visual Display of Quantitative Information
+Fundamentals of Computer Graphics
+Physically Based Rendering
+Real-Time Rendering
+Digital Image Processing
+Computer Vision: Algorithms and Applications
+Introduction to Robotics: Mechanics and Control
+Modern Robotics: Mechanics, Planning, and Control
+
+# 计算机 / 人工智能、机器学习与语言模型
+机器学习
+统计学习方法
+神经网络与深度学习
+动手学深度学习
+机器学习实战
+人工智能：一种现代的方法
+The Elements of Statistical Learning
+An Introduction to Statistical Learning
+Pattern Recognition and Machine Learning
+Machine Learning: A Probabilistic Perspective
+Probabilistic Machine Learning: An Introduction
+Probabilistic Machine Learning: Advanced Topics
+Understanding Machine Learning: From Theory to Algorithms
+Foundations of Machine Learning
+Mathematics for Machine Learning
+Probabilistic Graphical Models: Principles and Techniques
+Gaussian Processes for Machine Learning
+Deep Learning
+Deep Learning with Python
+Hands-On Machine Learning with Scikit-Learn, Keras, and TensorFlow
+Understanding Deep Learning
+Reinforcement Learning: An Introduction
+Algorithms for Reinforcement Learning
+Speech and Language Processing
+Foundations of Statistical Natural Language Processing
+Natural Language Processing with Transformers
+Build a Large Language Model (From Scratch)
+Introduction to Information Retrieval
+Mining of Massive Datasets
+Data Mining: Concepts and Techniques
+Designing Machine Learning Systems
+Machine Learning Engineering
+The Hundred-Page Machine Learning Book
+Generative Deep Learning
+Graph Representation Learning
+A First Course in Network Science
+
+# 数学 / 通识、证明与基础
+古今数学思想
+数学的发现
+数学与猜想
+数学分析中的典型问题与方法
+数学分析习题集
+数学史概论
+What Is Mathematics?
+How to Solve It
+Proofs from THE BOOK
+How to Prove It
+Book of Proof
+The Art and Craft of Problem Solving
+The Princeton Companion to Mathematics
+The Princeton Companion to Applied Mathematics
+Mathematics: Its Content, Methods and Meaning
+Mathematics and Its History
+A Mathematician's Apology
+A Course of Pure Mathematics
+Naive Set Theory
+Set Theory and Logic
+Introduction to Mathematical Logic
+A Mathematical Introduction to Logic
+Discrete Mathematics and Its Applications
+Concrete Mathematics
+A Transition to Advanced Mathematics
+
+# 数学 / 微积分、实分析与复分析
+高等数学
+数学分析
+数学分析新讲
+数学分析教程
+数学分析原理
+实变函数与泛函分析基础
+复变函数
+微积分学教程
+Calculus Made Easy
+Calculus on Manifolds
+Vector Calculus, Linear Algebra, and Differential Forms
+Introduction to Calculus and Analysis
+Understanding Analysis
+Analysis I
+Analysis II
+Real and Complex Analysis
+Real Analysis: Modern Techniques and Their Applications
+Measure Theory
+Measure, Integration & Real Analysis
+Lebesgue Integration on Euclidean Space
+Complex Analysis
+Visual Complex Analysis
+Functions of One Complex Variable
+Fourier Analysis: An Introduction
+Real Analysis: Measure Theory, Integration, and Hilbert Spaces
+Functional Analysis: Introduction to Further Topics in Analysis
+Introductory Functional Analysis with Applications
+A Course in Functional Analysis
+Functional Analysis, Sobolev Spaces and Partial Differential Equations
+An Introduction to Harmonic Analysis
+
+# 数学 / 线性代数、抽象代数与数论
+高等代数
+线性代数
+线性代数应该这样学
+矩阵论
+近世代数
+初等数论
+数论导引
+Introduction to Linear Algebra
+Linear Algebra and Its Applications
+Linear Algebra Done Wrong
+Finite-Dimensional Vector Spaces
+Matrix Analysis
+Matrix Computations
+Numerical Linear Algebra
+Topics in Algebra
+Abstract Algebra
+Algebra: Chapter 0
+A First Course in Abstract Algebra
+Algebraic Theory of Numbers
+A Course in Arithmetic
+An Introduction to the Theory of Numbers
+A Classical Introduction to Modern Number Theory
+Introduction to Analytic Number Theory
+Algebraic Number Theory
+Introduction to Commutative Algebra
+Commutative Algebra with a View Toward Algebraic Geometry
+Galois Theory
+Representation Theory: A First Course
+Introduction to Lie Algebras and Representation Theory
+Lie Groups, Lie Algebras, and Representations
+Categories for the Working Mathematician
+
+# 数学 / 几何与拓扑
+几何原本
+解析几何
+微分几何
+基础拓扑学
+几何学引论
+Geometry Revisited
+Geometry and the Imagination
+Introduction to Geometry
+Projective Geometry
+Non-Euclidean Geometry
+Differential Geometry of Curves and Surfaces
+Elementary Differential Geometry
+Topology
+General Topology
+Algebraic Topology
+Differential Topology
+Introduction to Topological Manifolds
+Introduction to Smooth Manifolds
+Introduction to Riemannian Manifolds
+Riemannian Geometry
+A Comprehensive Introduction to Differential Geometry
+Geometry, Topology and Physics
+Algebraic Geometry
+The Geometry of Schemes
+Ideals, Varieties, and Algorithms
+Visual Differential Geometry and Forms
+
+# 数学 / 概率、统计与因果推断
+概率论与数理统计
+概率论基础
+随机过程
+数理统计学
+应用回归分析
+Introduction to Probability
+A First Course in Probability
+An Introduction to Probability Theory and Its Applications
+Probability: Theory and Examples
+Probability with Martingales
+Foundations of Modern Probability
+Markov Chains
+Introduction to Stochastic Processes
+Stochastic Differential Equations: An Introduction with Applications
+Brownian Motion and Stochastic Calculus
+Statistical Inference
+All of Statistics
+Mathematical Statistics and Data Analysis
+Theory of Point Estimation
+Bayesian Data Analysis
+Statistical Rethinking
+Data Analysis Using Regression and Multilevel/Hierarchical Models
+Generalized Linear Models
+Time Series Analysis and Its Applications
+The Design of Experiments
+An Introduction to the Bootstrap
+Monte Carlo Statistical Methods
+High-Dimensional Statistics
+Causality: Models, Reasoning, and Inference
+Causal Inference: What If
+The Book of Why
+
+# 数学 / 微分方程、组合与优化
+常微分方程
+偏微分方程
+数学物理方程
+数值分析
+运筹学
+最优化理论与方法
+Ordinary Differential Equations
+Elementary Differential Equations and Boundary Value Problems
+Partial Differential Equations
+Partial Differential Equations of Mathematical Physics
+Nonlinear Dynamics and Chaos
+Dynamical Systems and Ergodic Theory
+Asymptotic Methods in Analysis
+An Introduction to Numerical Analysis
+Numerical Recipes
+Finite Difference Methods for Ordinary and Partial Differential Equations
+The Mathematical Theory of Finite Element Methods
+Graph Theory
+Introduction to Graph Theory
+A Course in Combinatorics
+Enumerative Combinatorics
+The Probabilistic Method
+Generatingfunctionology
+Introduction to Operations Research
+Introduction to Linear Optimization
+Convex Analysis
+Convex Optimization
+Numerical Optimization
+Nonlinear Programming
+Combinatorial Optimization: Polyhedra and Efficiency
+An Introduction to Game Theory
+Game Theory: Analysis of Conflict
+Dynamic Programming and Optimal Control
+
+# 物理 / 通识、实验与数学工具
+普通物理学
+大学物理学
+费曼物理学讲义
+新概念物理教程
+物理学难题集萃
+物理学史
+物理学的进化
+从一到无穷大
+数学物理方法
+Fundamentals of Physics
+University Physics with Modern Physics
+Physics for Scientists and Engineers
+Conceptual Physics
+Six Easy Pieces
+The Character of Physical Law
+The Road to Reality
+The Theoretical Minimum
+An Introduction to Error Analysis
+Data Reduction and Error Analysis for the Physical Sciences
+Practical Physics
+Building Scientific Apparatus
+Mathematical Methods for Physicists
+Mathematical Methods for Physics and Engineering
+Mathematics for Physicists
+Computational Physics
+Computational Physics: Problem Solving with Python
+Problems in General Physics
+
+# 物理 / 力学、流体与波动
+自然哲学的数学原理
+力学
+理论力学
+力学概论
+材料力学
+弹性力学
+流体力学
+振动和波
+An Introduction to Mechanics
+Introduction to Classical Mechanics: With Problems and Solutions
+Classical Mechanics
+Analytical Mechanics
+Mechanics
+Mathematical Methods of Classical Mechanics
+Classical Dynamics of Particles and Systems
+Classical Dynamics: A Contemporary Approach
+Introduction to Continuum Mechanics
+Theory of Elasticity
+Fluid Mechanics
+An Introduction to Fluid Dynamics
+Physical Fluid Dynamics
+Incompressible Flow
+Viscous Fluid Flow
+Turbulent Flows
+An Introduction to Computational Fluid Dynamics
+Fundamentals of Acoustics
+Waves
+The Physics of Vibrations and Waves
+
+# 物理 / 热力学与统计物理
+热学
+热力学与统计物理
+统计物理学
+传热学
+An Introduction to Thermal Physics
+Thermal Physics
+Heat and Thermodynamics
+Thermodynamics and an Introduction to Thermostatistics
+Thermodynamics
+Statistical Mechanics
+Statistical Physics
+Statistical Mechanics of Particles
+Statistical Mechanics of Fields
+Statistical Mechanics: Entropy, Order Parameters, and Complexity
+Fundamentals of Statistical and Thermal Physics
+Introduction to Modern Statistical Mechanics
+A Modern Course in Statistical Physics
+Principles of Condensed Matter Physics
+Lectures on Phase Transitions and the Renormalization Group
+Nonequilibrium Statistical Mechanics
+Transport Phenomena
+Fundamentals of Heat and Mass Transfer
+Kinetic Theory of Gases
+
+# 物理 / 电磁学、电子学与光学
+电磁学
+电动力学
+电路
+模拟电子技术基础
+数字电子技术基础
+信号与系统
+光学
+光学教程
+物理光学
+激光原理
+Electricity and Magnetism
+Introduction to Electrodynamics
+Classical Electrodynamics
+Classical Electricity and Magnetism
+The Classical Theory of Fields
+Electrodynamics of Continuous Media
+Field and Wave Electromagnetics
+Microwave Engineering
+The Art of Electronics
+Microelectronic Circuits
+Fundamentals of Electric Circuits
+Introduction to Plasma Physics and Controlled Fusion
+Principles of Optics
+Introduction to Optics
+Introduction to Fourier Optics
+Fundamentals of Photonics
+Optical Electronics in Modern Communications
+Lasers
+Nonlinear Optics
+Quantum Optics
+The Quantum Theory of Light
+Principles of Lasers
+
+# 物理 / 量子、原子与粒子物理
+量子力学
+量子力学教程
+高等量子力学
+原子物理学
+粒子物理导论
+量子场论
+Introduction to Quantum Mechanics
+Principles of Quantum Mechanics
+The Principles of Quantum Mechanics
+Modern Quantum Mechanics
+Quantum Mechanics: Concepts and Applications
+Quantum Mechanics and Path Integrals
+Quantum Mechanics: Non-Relativistic Theory
+Quantum Mechanics: The Theoretical Minimum
+Lectures on Quantum Mechanics
+Quantum Computation and Quantum Information
+Quantum Theory: Concepts and Methods
+Atomic Physics
+Physics of Atoms and Molecules
+Molecular Quantum Mechanics
+An Introduction to Quantum Field Theory
+Quantum Field Theory and the Standard Model
+Quantum Field Theory in a Nutshell
+The Quantum Theory of Fields
+A Modern Introduction to Quantum Field Theory
+QED: The Strange Theory of Light and Matter
+Quarks and Leptons
+Introduction to High Energy Physics
+Modern Particle Physics
+
+# 物理 / 凝聚态、材料与多体系统
+固体物理学
+半导体物理学
+材料科学基础
+晶体学基础
+Introduction to Solid State Physics
+Solid State Physics
+The Oxford Solid State Basics
+Solid State Physics: Essential Concepts
+Condensed Matter Physics
+Modern Condensed Matter Physics
+Many-Particle Physics
+A Guide to Feynman Diagrams in the Many-Body Problem
+Quantum Theory of Many-Particle Systems
+Quantum Field Theory of Many-Body Systems
+Electronic Structure: Basic Theory and Practical Methods
+Physics of Semiconductor Devices
+Semiconductor Physics and Devices
+Introduction to Superconductivity
+Introduction to Magnetic Materials
+Materials Science and Engineering: An Introduction
+Physical Properties of Crystals
+Soft Condensed Matter
+
+# 物理 / 相对论、天文与地球物理
+相对论的意义
+时间简史
+果壳中的宇宙
+宇宙简史
+天文学教程
+天体物理学
+Relativity: The Special and the General Theory
+Spacetime Physics
+A First Course in General Relativity
+Spacetime and Geometry
+General Relativity
+Gravitation
+Gravity: An Introduction to Einstein's General Relativity
+Black Holes and Time Warps
+Cosmos
+Pale Blue Dot
+The First Three Minutes
+Introduction to Cosmology
+Modern Cosmology
+Principles of Physical Cosmology
+An Introduction to Modern Astrophysics
+The Physical Universe: An Introduction to Astronomy
+An Introduction to the Study of Stellar Structure
+Stellar Structure and Evolution
+Galactic Dynamics
+Solar System Dynamics
+An Introduction to Planetary Atmospheres
+Introduction to Geophysical Fluid Dynamics
+An Introduction to Dynamic Meteorology
+Atmospheric Science: An Introductory Survey
+Introduction to Seismology

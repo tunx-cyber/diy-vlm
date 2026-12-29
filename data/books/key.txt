@@ -1,0 +1,915 @@
+# 文学 / 文学通论与批评
+文学理论
+Literary Theory
+文学史
+Literary History
+比较文学
+Comparative Literature
+世界文学
+World Literature
+中国文学史
+History of Chinese Literature
+西方文论
+Western Literary Criticism
+中国古代文论
+Classical Chinese Literary Criticism
+文学批评
+Literary Criticism
+叙事学
+Narratology
+文体学
+Literary Stylistics
+修辞学
+Rhetoric
+文学美学
+Literary Aesthetics
+诗学
+Poetics
+文学与社会
+Literature and Society
+文学翻译
+Literary Translation
+文本细读
+Close Reading
+
+# 文学 / 中国古典文学
+先秦散文
+Pre-Qin Prose
+诸子百家
+Classical Chinese Philosophy
+中国古代神话
+Chinese Mythology
+古代汉语
+Classical Chinese
+汉魏六朝文学
+Early Medieval Chinese Literature
+汉赋
+Han Dynasty Rhapsodies
+乐府诗
+Yuefu Poetry
+唐诗鉴赏
+Tang Poetry
+唐宋八大家
+Classical Chinese Essays
+宋词鉴赏
+Song Dynasty Ci Poetry
+元曲
+Yuan Drama
+古典诗词格律
+Chinese Prosody
+中国古典戏曲
+Classical Chinese Drama
+明清小说
+Ming and Qing Fiction
+中国古典小说
+Classical Chinese Fiction
+文言小说
+Classical Chinese Short Stories
+章回小说
+Traditional Chinese Novels
+志怪小说
+Chinese Tales of the Supernatural
+中国古代文学作品选
+Anthology of Classical Chinese Literature
+古籍校勘学
+Chinese Textual Criticism
+
+# 文学 / 中国近现代文学
+中国现代文学
+Modern Chinese Literature
+中国当代文学
+Contemporary Chinese Literature
+五四文学
+May Fourth Literature
+中国现代小说
+Modern Chinese Fiction
+中国短篇小说选
+Chinese Short Stories
+中国当代长篇小说
+Contemporary Chinese Novels
+中国现代散文
+Modern Chinese Essays
+中国新诗
+Modern Chinese Poetry
+中国现代戏剧
+Modern Chinese Drama
+中国科幻小说
+Chinese Science Fiction
+武侠小说
+Chinese Martial Arts Fiction
+乡土文学
+Rural Chinese Literature
+华语文学
+Sinophone Literature
+中国儿童文学
+Chinese Children's Literature
+
+# 文学 / 地域与思潮
+古希腊文学
+Ancient Greek Literature
+古罗马文学
+Roman Literature
+印度文学
+Indian Literature
+波斯文学
+Persian Literature
+阿拉伯文学
+Arabic Literature
+日本文学
+Japanese Literature
+韩国文学
+Korean Literature
+非洲文学
+African Literature
+拉丁美洲文学
+Latin American Literature
+加勒比文学
+Caribbean Literature
+英国文学
+British Literature
+美国文学
+American Literature
+法国文学
+French Literature
+德国文学
+German Literature
+俄国文学
+Russian Literature
+东欧文学
+Eastern European Literature
+北欧文学
+Nordic Literature
+中世纪文学
+Medieval Literature
+文艺复兴文学
+Renaissance Literature
+浪漫主义文学
+Romantic Literature
+现实主义文学
+Literary Realism
+现代主义文学
+Modernist Literature
+魔幻现实主义
+Magical Realism
+后殖民文学
+Postcolonial Literature
+女性文学
+Women's Literature
+
+# 文学 / 体裁与写作
+神话传说
+Myths and Legends
+民间故事
+Folktales
+史诗文学
+Epic Poetry
+诗歌选集
+Poetry Anthology
+戏剧选集
+Selected Plays
+悲剧与喜剧
+Tragedy and Comedy
+短篇小说集
+Short Story Collection
+中篇小说
+Novellas
+历史小说
+Historical Fiction
+科幻小说
+Science Fiction
+奇幻文学
+Fantasy Literature
+推理小说
+Detective Fiction
+成长小说
+Coming of Age Novels
+寓言故事
+Fables
+传记文学
+Literary Biography
+回忆录
+Memoirs
+书信集
+Collected Letters
+游记文学
+Travel Writing
+纪实文学
+Literary Nonfiction
+自然文学
+Nature Writing
+科普写作
+Science Writing
+创意写作
+Creative Writing
+小说写作
+Writing Fiction
+剧本写作
+Dramatic Writing
+
+# 计算机 / 基础与理论
+计算机科学导论
+Introduction to Computer Science
+计算思维
+Computational Thinking
+离散结构
+Discrete Structures
+数据结构
+Data Structures
+算法设计与分析
+Algorithm Design and Analysis
+图算法
+Graph Algorithms
+动态规划
+Dynamic Programming
+组合算法
+Combinatorial Algorithms
+随机算法
+Randomized Algorithms
+近似算法
+Approximation Algorithms
+并行算法
+Parallel Algorithms
+在线算法
+Online Algorithms
+计算几何
+Computational Geometry
+字符串算法
+String Algorithms
+形式语言与自动机
+Formal Languages and Automata
+可计算性理论
+Computability Theory
+计算复杂性
+Computational Complexity
+计算理论
+Theory of Computation
+信息论与编码
+Information Theory and Coding
+数据压缩
+Data Compression
+算法博弈论
+Algorithmic Game Theory
+
+# 计算机 / 编程与语言
+程序设计基础
+Fundamentals of Programming
+C语言程序设计
+C Programming
+C++程序设计
+Modern C++
+Python程序设计
+Python Programming
+Java程序设计
+Java Programming
+Rust程序设计
+Rust Programming
+Go语言程序设计
+Go Programming
+JavaScript编程
+JavaScript Programming
+函数式编程
+Functional Programming
+面向对象程序设计
+Object-Oriented Programming
+并发编程
+Concurrent Programming
+逻辑程序设计
+Logic Programming
+程序设计语言原理
+Programming Language Principles
+类型系统
+Type Systems
+程序语义学
+Programming Language Semantics
+编译原理
+Compiler Design
+解释器实现
+Interpreter Design
+虚拟机原理
+Virtual Machines
+程序分析
+Program Analysis
+形式化验证
+Formal Verification
+
+# 计算机 / 硬件与系统
+数字逻辑设计
+Digital Logic Design
+计算机组成原理
+Computer Organization
+计算机系统结构
+Computer Architecture
+汇编语言
+Assembly Language
+微处理器原理
+Microprocessor Architecture
+嵌入式系统
+Embedded Systems
+操作系统原理
+Operating Systems
+Linux内核
+Linux Kernel
+系统编程
+Systems Programming
+文件系统
+File Systems
+内存管理
+Memory Management
+存储系统
+Storage Systems
+性能分析与优化
+Computer Systems Performance
+高性能计算
+High Performance Computing
+并行计算
+Parallel Computing
+GPU编程
+GPU Programming
+实时系统
+Real-Time Systems
+硬件描述语言
+Hardware Description Languages
+
+# 计算机 / 网络与数据系统
+计算机网络
+Computer Networking
+网络协议
+Network Protocols
+分布式系统
+Distributed Systems
+分布式算法
+Distributed Algorithms
+分布式一致性
+Distributed Consensus
+云计算
+Cloud Computing
+容器技术
+Container Technologies
+数据库系统原理
+Database Systems
+关系数据库
+Relational Databases
+SQL查询优化
+SQL Query Optimization
+事务处理
+Transaction Processing
+分布式数据库
+Distributed Databases
+数据仓库
+Data Warehousing
+数据工程
+Data Engineering
+流式数据处理
+Stream Processing
+信息检索
+Information Retrieval
+搜索引擎原理
+Search Engines
+知识图谱
+Knowledge Graphs
+数据挖掘
+Data Mining
+数据可视化
+Data Visualization
+
+# 计算机 / 软件工程与应用
+软件工程
+Software Engineering
+软件架构
+Software Architecture
+设计模式
+Design Patterns
+代码重构
+Refactoring
+软件测试
+Software Testing
+软件维护
+Software Maintenance
+版本控制
+Version Control
+可靠性工程
+Site Reliability Engineering
+人机交互
+Human-Computer Interaction
+用户界面设计
+User Interface Design
+计算机图形学
+Computer Graphics
+数字图像处理
+Digital Image Processing
+数字信号处理
+Digital Signal Processing
+机器人学
+Robotics
+控制系统
+Control Systems
+科学计算
+Scientific Computing
+计算机辅助设计
+Computer-Aided Design
+
+# 计算机 / 人工智能与机器学习
+人工智能基础
+Artificial Intelligence
+机器学习
+Machine Learning
+统计学习理论
+Statistical Learning Theory
+模式识别
+Pattern Recognition
+概率图模型
+Probabilistic Graphical Models
+深度学习
+Deep Learning
+神经网络
+Neural Networks
+强化学习
+Reinforcement Learning
+自然语言处理
+Natural Language Processing
+计算语言学
+Computational Linguistics
+语音识别
+Speech Recognition
+计算机视觉
+Computer Vision
+多模态学习
+Multimodal Learning
+表示学习
+Representation Learning
+自监督学习
+Self-Supervised Learning
+生成模型
+Generative Models
+扩散模型
+Diffusion Models
+大语言模型
+Large Language Models
+注意力机制
+Attention Mechanisms
+机器学习系统
+Machine Learning Systems
+分布式训练
+Distributed Training
+推荐系统
+Recommender Systems
+知识表示与推理
+Knowledge Representation and Reasoning
+因果机器学习
+Causal Machine Learning
+人工智能伦理
+AI Ethics
+
+# 数学 / 基础与证明
+数学通论
+Foundations of Mathematics
+数学史
+History of Mathematics
+数学思维
+Mathematical Thinking
+数学证明
+Mathematical Proof
+初等数学
+Elementary Mathematics
+算术
+Arithmetic
+初等代数
+Elementary Algebra
+平面几何
+Plane Geometry
+立体几何
+Solid Geometry
+三角学
+Trigonometry
+解析几何
+Analytic Geometry
+数学竞赛
+Mathematical Olympiad
+数学建模
+Mathematical Modeling
+离散数学
+Discrete Mathematics
+数理逻辑
+Mathematical Logic
+集合论
+Set Theory
+模型论
+Model Theory
+证明论
+Proof Theory
+
+# 数学 / 分析与微分方程
+高等数学
+Advanced Mathematics
+数学分析
+Mathematical Analysis
+微积分
+Calculus
+多元微积分
+Multivariable Calculus
+向量分析
+Vector Calculus
+无穷级数
+Infinite Series
+实分析
+Real Analysis
+复分析
+Complex Analysis
+测度论
+Measure Theory
+勒贝格积分
+Lebesgue Integration
+泛函分析
+Functional Analysis
+傅里叶分析
+Fourier Analysis
+调和分析
+Harmonic Analysis
+小波分析
+Wavelet Analysis
+常微分方程
+Ordinary Differential Equations
+偏微分方程
+Partial Differential Equations
+动力系统
+Dynamical Systems
+非线性分析
+Nonlinear Analysis
+微分方程数值解
+Numerical Differential Equations
+变分法
+Calculus of Variations
+积分方程
+Integral Equations
+渐近分析
+Asymptotic Analysis
+特殊函数
+Special Functions
+
+# 数学 / 代数与数论
+线性代数
+Linear Algebra
+高等代数
+Advanced Algebra
+矩阵分析
+Matrix Analysis
+矩阵计算
+Matrix Computations
+多重线性代数
+Multilinear Algebra
+抽象代数
+Abstract Algebra
+群论
+Group Theory
+环论
+Ring Theory
+域论
+Field Theory in Algebra
+伽罗瓦理论
+Galois Theory
+表示论
+Representation Theory
+李群与李代数
+Lie Groups and Lie Algebras
+交换代数
+Commutative Algebra
+同调代数
+Homological Algebra
+范畴论
+Category Theory
+初等数论
+Elementary Number Theory
+解析数论
+Analytic Number Theory
+代数数论
+Algebraic Number Theory
+
+# 数学 / 几何与拓扑
+欧几里得几何
+Euclidean Geometry
+非欧几何
+Non-Euclidean Geometry
+射影几何
+Projective Geometry
+微分几何
+Differential Geometry
+曲线与曲面
+Curves and Surfaces
+微分流形
+Differentiable Manifolds
+黎曼几何
+Riemannian Geometry
+代数几何
+Algebraic Geometry
+凸几何
+Convex Geometry
+拓扑学
+Topology
+点集拓扑
+General Topology
+代数拓扑
+Algebraic Topology
+微分拓扑
+Differential Topology
+几何测度论
+Geometric Measure Theory
+张量分析
+Tensor Analysis
+
+# 数学 / 概率统计
+概率论
+Probability Theory
+数理统计
+Mathematical Statistics
+统计推断
+Statistical Inference
+随机过程
+Stochastic Processes
+马尔可夫链
+Markov Chains
+鞅论
+Martingale Theory
+随机微积分
+Stochastic Calculus
+随机微分方程
+Stochastic Differential Equations
+贝叶斯统计
+Bayesian Statistics
+回归分析
+Regression Analysis
+多元统计分析
+Multivariate Statistics
+非参数统计
+Nonparametric Statistics
+时间序列分析
+Time Series Analysis
+实验设计
+Design of Experiments
+因果推断
+Causal Inference
+蒙特卡洛方法
+Monte Carlo Methods
+高维统计
+High-Dimensional Statistics
+统计计算
+Statistical Computing
+空间统计
+Spatial Statistics
+
+# 数学 / 组合优化与应用
+组合数学
+Combinatorics
+图论
+Graph Theory
+枚举组合学
+Enumerative Combinatorics
+运筹学
+Operations Research
+线性规划
+Linear Programming
+整数规划
+Integer Programming
+非线性规划
+Nonlinear Programming
+组合优化
+Combinatorial Optimization
+凸优化
+Convex Optimization
+数值优化
+Numerical Optimization
+最优控制
+Optimal Control
+博弈论
+Game Theory
+排队论
+Queueing Theory
+数值分析
+Numerical Analysis
+数值线性代数
+Numerical Linear Algebra
+有限元方法
+Finite Element Methods
+有限差分法
+Finite Difference Methods
+应用数学
+Applied Mathematics
+数学物理方法
+Mathematical Methods for Physics
+
+# 物理 / 通论与实验
+大学物理
+University Physics
+普通物理学
+General Physics
+理论物理学
+Theoretical Physics
+近代物理学
+Modern Physics
+物理学史
+History of Physics
+物理学思想实验
+Thought Experiments in Physics
+大学物理实验
+Experimental Physics
+测量与误差分析
+Measurements and Error Analysis
+物理量纲分析
+Dimensional Analysis
+计算物理
+Computational Physics
+物理建模
+Modeling in Physics
+物理实验方法
+Experimental Methods in Physics
+科学仪器
+Scientific Instrumentation
+物理学问题集
+Problems in Physics
+
+# 物理 / 力学与连续介质
+经典力学
+Classical Mechanics
+牛顿力学
+Newtonian Mechanics
+理论力学
+Theoretical Mechanics
+分析力学
+Analytical Mechanics
+拉格朗日力学
+Lagrangian Mechanics
+哈密顿力学
+Hamiltonian Mechanics
+刚体动力学
+Rigid Body Dynamics
+振动与波
+Vibrations and Waves
+非线性动力学
+Nonlinear Dynamics
+混沌理论
+Chaos Theory
+连续介质力学
+Continuum Mechanics
+弹性力学
+Theory of Elasticity
+材料力学
+Mechanics of Materials
+流体力学
+Fluid Mechanics
+流体动力学
+Fluid Dynamics
+计算流体力学
+Computational Fluid Dynamics
+湍流
+Turbulence
+空气动力学
+Aerodynamics
+声学
+Acoustics
+天体力学
+Celestial Mechanics
+
+# 物理 / 热学与统计物理
+热学
+Thermal Physics
+热力学
+Thermodynamics
+统计力学
+Statistical Mechanics
+统计物理
+Statistical Physics
+分子动理论
+Kinetic Theory of Gases
+传热学
+Heat Transfer
+相变与临界现象
+Phase Transitions and Critical Phenomena
+非平衡统计物理
+Nonequilibrium Statistical Mechanics
+输运理论
+Transport Theory
+随机过程与物理
+Stochastic Processes in Physics
+软物质物理
+Soft Matter Physics
+低温物理
+Low Temperature Physics
+
+# 物理 / 电磁学与光学
+电磁学
+Electricity and Magnetism
+电动力学
+Electrodynamics
+经典电动力学
+Classical Electrodynamics
+电磁场与电磁波
+Electromagnetic Fields and Waves
+电路理论
+Circuit Theory
+模拟电子技术
+Analog Electronics
+数字电子技术
+Digital Electronics
+等离子体物理
+Plasma Physics
+几何光学
+Geometrical Optics
+物理光学
+Physical Optics
+波动光学
+Wave Optics
+傅里叶光学
+Fourier Optics
+非线性光学
+Nonlinear Optics
+量子光学
+Quantum Optics
+激光物理
+Laser Physics
+光子学
+Photonics
+光谱学
+Spectroscopy
+光纤光学
+Fiber Optics
+
+# 物理 / 量子与凝聚态
+量子力学
+Quantum Mechanics
+高等量子力学
+Advanced Quantum Mechanics
+量子力学基础
+Foundations of Quantum Mechanics
+量子信息
+Quantum Information
+量子计算
+Quantum Computing
+量子场论
+Quantum Field Theory
+量子电动力学
+Quantum Electrodynamics
+量子多体理论
+Quantum Many-Body Theory
+原子物理学
+Atomic Physics
+分子物理学
+Molecular Physics
+粒子物理学
+Particle Physics
+核物理学
+Nuclear Physics
+凝聚态物理
+Condensed Matter Physics
+固体物理学
+Solid State Physics
+晶体学
+Crystallography
+半导体物理
+Semiconductor Physics
+磁学
+Physics of Magnetism
+超导物理
+Superconductivity
+材料物理
+Materials Physics
+纳米物理
+Nanophysics
+
+# 物理 / 时空、宇宙与地球
+狭义相对论
+Special Relativity
+广义相对论
+General Relativity
+引力理论
+Gravitation
+时空几何
+Spacetime Geometry
+黑洞物理
+Black Hole Physics
+引力波
+Gravitational Waves
+天文学
+Astronomy
+观测天文学
+Observational Astronomy
+天体物理学
+Astrophysics
+恒星结构与演化
+Stellar Structure and Evolution
+星系动力学
+Galactic Dynamics
+宇宙学
+Cosmology
+行星科学
+Planetary Science
+太阳物理
+Solar Physics
+空间物理
+Space Physics
+地球物理学
+Geophysics
+大气物理学
+Atmospheric Physics
+海洋物理学
+Physical Oceanography
+地震学
+Seismology
