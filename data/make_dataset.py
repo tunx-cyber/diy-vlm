@@ -1,28 +1,29 @@
-import json
-
 import torch
-from torch.utils.data import Dataset
-from tqdm import tqdm
+from torch.utils.data import Dataset, DistributedSampler
 
+from data.mmap_jsonl import MMapJsonl
 from model.template import apply_chat_template, IMAGE_PAD_TOKEN, IMAGE_TOKEN_LEN, chat_markers
 from model.vision import preprocess_images
 
 
-def load_jsonl(path: str) -> list:
-    rows = []
-    with open(path, "r", encoding="utf-8") as f:
-        for line in tqdm(f, desc=f"load {path}"):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                # 半行/坏行直接跳过，不让一条脏数据毁掉整个训练
-                continue
-    if not rows:
-        raise ValueError(f"{path} 里没有解析出任何样本")
-    return rows
+class ResumeSampler(DistributedSampler):
+    """保持 DistributedSampler 的打乱和补齐顺序，跳过已训练的样本。"""
+    start_index = 0
+
+    def __iter__(self):
+        size = len(self.dataset)
+        start = self.rank + self.start_index * self.num_replicas
+        if start >= self.total_size:
+            return
+        if self.shuffle:
+            generator = torch.Generator().manual_seed(self.seed + self.epoch)
+            dtype = torch.int32 if size < 2**31 else torch.int64
+            # NumPy 视图与 CPU 张量共享内存，避免 tolist() 为每个索引创建 Python 对象。
+            indices = torch.randperm(size, generator=generator, dtype=dtype, device="cpu").numpy()
+        else:
+            indices = range(size)
+        for i in range(start, self.total_size, self.num_replicas):
+            yield int(indices[i % size])
 
 
 class ChatDatasetBase(Dataset):
@@ -33,7 +34,7 @@ class ChatDatasetBase(Dataset):
     """
 
     def __init__(self, data_path: str, tokenizer, max_len: int, image_config=None):
-        self.data = load_jsonl(data_path)
+        self.data = MMapJsonl(data_path)
         self.tokenizer = tokenizer
         self.max_len = max_len
         self.image_config = image_config
@@ -108,8 +109,8 @@ class PretrainDataset(ChatDatasetBase):
     """
 
     def process_one_sample(self, sample: dict):
-        bos, _ = chat_markers(self.tokenizer)
         if "messages" in sample:
+            bos, _ = chat_markers(self.tokenizer)
             res = apply_chat_template(sample["messages"], sample.get("tools"),
                                       tokenizer=self.tokenizer)
             text, images = res["inputs"], res["pixel_vals"]
@@ -121,8 +122,7 @@ class PretrainDataset(ChatDatasetBase):
 
         ids = self.encode_text(text)
         # 只把补齐出来的位置设成 -100；真实文本里的 <|endoftext|> 不该被误屏蔽
-        labels = list(ids)
-        return self.build_sample(ids, labels, self.to_pixel_values(images))
+        return self.build_sample(ids, ids, self.to_pixel_values(images))
 
 
 class SFTDataset(ChatDatasetBase):
