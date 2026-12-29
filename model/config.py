@@ -43,3 +43,10 @@ class ModelConfig:
         return cls(**{k: v for k, v in d.items() if k in known})
 
 DEFAULT_CONFIG = ModelConfig()
+CONFIG_2b = ModelConfig(
+    layers=20,
+    hidden_dim=2048,
+    kv_heads=8,
+    attn_heads=16,
+    intermediate_dim=6144
+)
