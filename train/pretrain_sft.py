@@ -23,13 +23,14 @@ from torch.utils.data import DataLoader
 # 直接 `python train/pretrain_sft.py` 运行时，把项目根目录加进 sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from data.make_dataset import PretrainDataset, SFTDataset, collate_fn
+from data.make_dataset import PretrainDataset, ResumeSampler, SFTDataset, collate_fn
 from model.config import ModelConfig
 from model.template import IMAGE_PAD_TOKEN
 from model.tokenizer import tokenizer
 from train.utils import (CONFIG_VERSION, build_model_from_config, count_parameters,
                          get_lr, image_config_to_dict, load_checkpoint,
-                         normalize_vision_path, pick_device, resolve_autocast,
+                         load_model_config, load_weights, normalize_vision_path,
+                         pick_device, resolve_autocast,
                          save_checkpoint, setup_seed, setup_logger)
 
 
@@ -59,9 +60,9 @@ def parse_args(argv=None):
     parser.add_argument("--save-steps", type=int, default=1000,
                         help="每多少个优化步存一次；<=0 只在训练结束存")
     parser.add_argument("--save-dir", default="checkpoints")
-    parser.add_argument("--resume-from", default=None, help="从哪个 ckpt 续训（恢复 optimizer/scaler/step）")
-    parser.add_argument("--load-from", default=None,
-                        help="从哪个 ckpt 只加载模型权重，不恢复优化器与训练进度")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--resume-from", help="从 checkpoint 目录恢复训练进度、优化器、scaler 和 RNG")
+    source.add_argument("--load-from", help="从 checkpoint 目录加载模型，重新开始训练")
     # 模型结构
     parser.add_argument("--model-type", default="text", choices=("text", "vision"))
     parser.add_argument("--vision-model-path", default="google/siglip2-base-patch32-256")
@@ -98,12 +99,14 @@ def build_model_config(args) -> dict:
 
 
 def build_model(args):
-    model_config = build_model_config(args)
+    checkpoint = args.resume_from or args.load_from
+    model_config = load_model_config(checkpoint) if checkpoint else build_model_config(args)
     model = build_model_from_config(model_config)
-    if args.model_type == "vision":
+    if model.image_config is not None:
         # 视觉预处理参数来自视觉塔的 preprocessor_config.json，一并存进 ckpt
         model_config["image_config"] = image_config_to_dict(model.image_config)
     return model, model_config
+
 
 def build_dataset(args, image_config):
     if args.train_type == "pretrain":
@@ -112,6 +115,35 @@ def build_dataset(args, image_config):
         cls = SFTDataset
     return cls(args.data_path, tokenizer=tokenizer, max_len=args.max_len,
                image_config=image_config)
+
+
+def build_loader(dataset, args, rank=0, world_size=1):
+    sampler = ResumeSampler(dataset, num_replicas=world_size, rank=rank, seed=args.seed)
+    return DataLoader(
+        dataset, batch_size=args.batch_size, sampler=sampler,
+        num_workers=args.num_workers, collate_fn=collate_fn,
+        persistent_workers=args.num_workers > 0,
+        # 创建迭代器会生成 worker seed，使用独立生成器以免消耗模型的 RNG。
+        generator=torch.Generator().manual_seed(args.seed + rank),
+    )
+
+
+def epoch_batches(loader, epoch, start_epoch, resume):
+    sampler = loader.sampler
+    sampler.set_epoch(epoch)
+    sampler.start_index = 0
+    if resume and epoch == start_epoch:
+        sampler.seed = resume.get("sampler_seed", sampler.seed)
+        # 用全局样本数定位，切换单卡和多卡时按新的进程数换算。
+        sampler.start_index = math.ceil(resume.get("samples_in_epoch", 0) / sampler.num_replicas)
+    return enumerate(loader, start=1)
+
+
+def training_progress(args, loader, batches=0):
+    sampler = loader.sampler
+    local_samples = sampler.start_index + batches * loader.batch_size if batches else 0
+    return {"train_args": vars(args), "sampler_seed": sampler.seed,
+            "samples_in_epoch": min(local_samples * sampler.num_replicas, len(loader.dataset))}
 
 
 def train(args):
@@ -127,19 +159,11 @@ def train(args):
 
     if args.load_from:
         # 只加载模型权重：不恢复 optimizer / scaler / step / epoch，从头开始训练
-        load_checkpoint(args.load_from, model, map_location=device)
+        load_weights(args.load_from, model, config=model_config)
         logger.info(f"[info] 已从 {args.load_from} 加载模型权重（仅权重，不续训）")
 
     dataset = build_dataset(args, model.image_config)
-    loader = DataLoader(
-        dataset,
-        batch_size=args.batch_size,
-        shuffle=True,
-        num_workers=args.num_workers,
-        collate_fn=collate_fn,
-        drop_last=False,
-        persistent_workers=args.num_workers > 0,
-    )
+    loader = build_loader(dataset, args)
 
     total_params, trainable_params = count_parameters(model)
     logger.info(f"device={device} amp={'off' if not use_amp else str(amp_dtype).replace('torch.', '')} "
@@ -158,10 +182,10 @@ def train(args):
     steps_per_epoch = max(1, math.ceil(len(loader) / args.accumulation_steps))
     total_steps = steps_per_epoch * args.epochs
 
-    global_step, start_epoch = 0, 0
+    global_step, start_epoch, resume = 0, 0, None
     if args.resume_from:
-        global_step, start_epoch, _ = load_checkpoint(
-            args.resume_from, model, optimizer, scaler, map_location=device)
+        global_step, start_epoch, resume = load_checkpoint(
+            args.resume_from, model, optimizer, scaler)
         logger.info(f"[info] 从 {args.resume_from} 续训：step={global_step} epoch={start_epoch}")
 
     def optimizer_step(micro_batches: int):
@@ -193,7 +217,7 @@ def train(args):
     last_log = started
 
     for epoch in range(start_epoch, args.epochs):
-        for batch in loader:
+        for batch_idx, batch in epoch_batches(loader, epoch, start_epoch, resume):
             batch = {k: (v.to(device, non_blocking=True) if torch.is_tensor(v) else v)
                      for k, v in batch.items()}
 
@@ -232,10 +256,10 @@ def train(args):
                 last_log = now
 
             if args.save_steps > 0 and global_step % args.save_steps == 0:
-                path = os.path.join(args.save_dir, f"step_{global_step}.pt")
+                path = os.path.join(args.save_dir, f"step_{global_step}")
                 save_checkpoint(path, model, optimizer, scaler,
                                 step=global_step, epoch=epoch,
-                                extra={"train_args": vars(args)},
+                                extra=training_progress(args, loader, batch_idx),
                                 model_config=model_config)
                 logger.info(f"[info] 已保存 {path}")
 
@@ -244,10 +268,10 @@ def train(args):
         last_grad_norm, last_lr = optimizer_step(micro_in_window)
         global_step += 1
 
-    final_path = os.path.join(args.save_dir, "final.pt")
+    final_path = os.path.join(args.save_dir, "final")
     save_checkpoint(final_path, model, optimizer, scaler,
                     step=global_step, epoch=args.epochs,
-                    extra={"train_args": vars(args)},
+                    extra=training_progress(args, loader),
                     model_config=model_config)
     elapsed = time.perf_counter() - started
     logger.info(f"[done] {global_step} 个优化步，耗时 {elapsed / 60:.1f} min，"

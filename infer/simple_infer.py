@@ -6,7 +6,7 @@
 
 用法:
     python infer/simple_infer.py --prompt "once upon a time" --max-new-tokens 256
-    python infer/simple_infer.py --ckpt 200.pth --greedy --device cuda
+    python infer/simple_infer.py --ckpt checkpoints/final --greedy --device cuda
 """
 import argparse
 import json
@@ -27,7 +27,7 @@ from train.utils import load_model_from_checkpoint
 
 
 def load_model(ckpt_path: str, device: str):
-    """从 ckpt 内置的 model_config 重建模型，无需手写网络超参。"""
+    """根据检查点目录中的 config.json 和 model.pt 重建模型。"""
     return load_model_from_checkpoint(ckpt_path, device=device)
 
 
@@ -188,7 +188,7 @@ def stream_generate(
 
 def main():
     parser = argparse.ArgumentParser(description="KV Cache 流式推理")
-    parser.add_argument("--ckpt", default="200.pth", help="权重路径")
+    parser.add_argument("--ckpt", default="checkpoints/final", help="checkpoint 目录")
     parser.add_argument("--prompt", default="你好")
     parser.add_argument("--messages", default=None,
                         help="对话消息（JSON 字符串或 JSON 文件路径），用 apply_chat_template 渲染 prompt；"

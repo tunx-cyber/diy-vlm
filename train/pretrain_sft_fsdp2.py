@@ -5,10 +5,8 @@
         --train-type sft --data-path sft_process.jsonl \
         --max-len 1024 --batch-size 8 --accumulation-steps 4 --dtype bf16
 
---load-from 只加载模型权重（不恢复 optimizer / step / epoch），从头开始训练；
---resume-from 才是续训。--load-from 同时兼容两种 ckpt：
-  1. 普通 .pt 文件（train/pretrain_sft.py 存的）
-  2. 本脚本 save_dcp 存的 DCP 目录
+--load-from 从检查点目录加载模型，--resume-from 同时恢复训练状态。
+单卡与 FSDP2 共享同一种检查点目录结构。
 """
 
 import argparse
@@ -19,22 +17,15 @@ import time
 
 import torch
 import torch.distributed as dist
-import torch.distributed.checkpoint as dcp
 from torch.distributed.fsdp import fully_shard, MixedPrecisionPolicy
 from torch.optim import AdamW
-from torch.utils.data import DataLoader
-from torch.utils.data.distributed import DistributedSampler
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from data.make_dataset import PretrainDataset, SFTDataset, collate_fn
-from model.config import ModelConfig
-from model.template import IMAGE_PAD_TOKEN
-from model.tokenizer import tokenizer
-from train.utils import (CONFIG_VERSION, build_model_from_config, count_parameters,
-                         get_lr, image_config_to_dict, load_checkpoint,
-                         normalize_vision_path, pick_device, resolve_autocast,
-                         setup_seed, setup_logger)
+from train.pretrain_sft import (build_dataset, build_loader, build_model,
+                                epoch_batches, training_progress)
+from train.utils import (count_parameters, get_lr, load_checkpoint, load_weights,
+                         resolve_autocast, save_checkpoint, setup_seed, setup_logger)
 
 
 # ============================================================
@@ -83,40 +74,6 @@ def apply_fsdp2(model, dtype):
 
 
 # ============================================================
-# DCP 检查点（适配 FSDP2 分片状态，支持不同卡数恢复）
-# ============================================================
-def save_dcp(path, model, optimizer, step, epoch, extra=None, model_config=None):
-    state = {
-        "model": model.state_dict(),
-        "optimizer": optimizer.state_dict(),
-        "step": step,
-        "epoch": epoch,
-    }
-    if extra:
-        state["extra"] = extra
-    if model_config:
-        state["model_config"] = model_config
-    dcp.save(state, checkpoint_id=path)
-
-
-def is_dcp_checkpoint(path) -> bool:
-    """DCP 目录里带 .metadata；普通 ckpt 是单个 .pt 文件。"""
-    return os.path.isdir(path) and os.path.exists(os.path.join(path, ".metadata"))
-
-
-def load_dcp(path, model, optimizer=None):
-    """加载 DCP ckpt；optimizer=None 时只加载模型权重。"""
-    state = {"model": model.state_dict()}
-    if optimizer is not None:
-        state["optimizer"] = optimizer.state_dict()
-    dcp.load(state, checkpoint_id=path)
-    model.load_state_dict(state["model"])
-    if optimizer is not None:
-        optimizer.load_state_dict(state["optimizer"])
-    return state.get("step", 0), state.get("epoch", 0), state
-
-
-# ============================================================
 # 参数
 # ============================================================
 def parse_args(argv=None):
@@ -141,9 +98,9 @@ def parse_args(argv=None):
     parser.add_argument("--log-file", type=str, default="train.log")
     parser.add_argument("--save-steps", type=int, default=2000)
     parser.add_argument("--save-dir", default="checkpoints")
-    parser.add_argument("--resume-from", default=None, help="续训：恢复 optimizer / step / epoch")
-    parser.add_argument("--load-from", default=None,
-                        help="只加载模型权重，不恢复优化器与训练进度")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--resume-from", help="从 checkpoint 目录恢复训练进度、优化器、scaler 和 RNG")
+    source.add_argument("--load-from", help="从 checkpoint 目录加载模型，重新开始训练")
     parser.add_argument("--model-type", default="text", choices=("text", "vision"))
     parser.add_argument("--vision-model-path", default="google/siglip2-base-patch32-256")
     parser.add_argument("--layers", type=int, default=8)
@@ -154,40 +111,6 @@ def parse_args(argv=None):
     parser.add_argument("--max-position-embeddings", type=int, default=32 * 1024)
     parser.add_argument("--rope-base", type=float, default=1e6)
     return parser.parse_args(argv)
-
-
-def build_model_config(args) -> dict:
-    config = ModelConfig(
-        layers=args.layers,
-        vocab_size=len(tokenizer),
-        kv_heads=args.kv_heads,
-        attn_heads=args.attn_heads,
-        hidden_dim=args.hidden_dim,
-        intermediate_dim=args.intermediate_dim,
-        max_position_embeddings=args.max_position_embeddings,
-        rope_base=args.rope_base,
-    ).to_dict()
-    config["config_version"] = CONFIG_VERSION
-    config["model_type"] = args.model_type
-    config["image_config"] = None
-    if args.model_type == "vision":
-        config["vision_model_path"] = normalize_vision_path(args.vision_model_path)
-        config["image_token_id"] = tokenizer.convert_tokens_to_ids(IMAGE_PAD_TOKEN)
-    return config
-
-
-def build_model(args):
-    model_config = build_model_config(args)
-    model = build_model_from_config(model_config)
-    if args.model_type == "vision":
-        model_config["image_config"] = image_config_to_dict(model.image_config)
-    return model, model_config
-
-
-def build_dataset(args, image_config):
-    cls = PretrainDataset if args.train_type == "pretrain" else SFTDataset
-    return cls(args.data_path, tokenizer=tokenizer, max_len=args.max_len,
-               image_config=image_config)
 
 
 # ============================================================
@@ -208,48 +131,20 @@ def train(args):
     # ---------- 模型 ----------
     model, model_config = build_model(args)
 
-    # ---------- 仅加载权重（--load-from）----------
-    # 普通 .pt：在分片前直接 load_state_dict 最省事（和 pretrain_sft.py 一致）
-    # DCP 目录：必须等 FSDP2 分片后、按分片后的 state_dict 加载
-    load_dcp_weights = False
-    if args.load_from:
-        if is_dcp_checkpoint(args.load_from):
-            load_dcp_weights = True
-        else:
-            load_checkpoint(args.load_from, model, map_location="cpu")
-            if is_main:
-                logger.info(f"从 {args.load_from} 加载模型权重（仅权重，不续训）")
-
     model = model.to(device)
     model.train()
 
     # ---------- FSDP2 分片（必须在优化器之前） ----------
     model = apply_fsdp2(model, args.dtype if use_amp else "fp32")
 
-    if load_dcp_weights:
-        # 只取 model，不恢复 optimizer / step / epoch，训练从头开始
-        load_dcp(args.load_from, model)
+    if args.load_from:
+        load_weights(args.load_from, model, fsdp=True, config=model_config)
         if is_main:
             logger.info(f"从 {args.load_from} 加载模型权重（仅权重，不续训）")
 
     # ---------- 数据 ----------
     dataset = build_dataset(args, model.image_config)
-    sampler = DistributedSampler(
-        dataset,
-        num_replicas=world_size,
-        rank=rank,
-        shuffle=True,
-        drop_last=False,
-    )
-    loader = DataLoader(
-        dataset,
-        batch_size=args.batch_size,
-        sampler=sampler,                 # 用 sampler，不再用 shuffle=True
-        num_workers=args.num_workers,
-        collate_fn=collate_fn,
-        drop_last=False,
-        persistent_workers=args.num_workers > 0,
-    )
+    loader = build_loader(dataset, args, rank, world_size)
 
     total_params, trainable_params = count_parameters(model)
     if is_main:
@@ -272,9 +167,10 @@ def train(args):
     steps_per_epoch = max(1, math.ceil(len(loader) / args.accumulation_steps))
     total_steps = steps_per_epoch * args.epochs
 
-    global_step, start_epoch = 0, 0
+    global_step, start_epoch, resume = 0, 0, None
     if args.resume_from:
-        global_step, start_epoch, _ = load_dcp(args.resume_from, model, optimizer)
+        global_step, start_epoch, resume = load_checkpoint(
+            args.resume_from, model, optimizer, scaler, fsdp=True)
         if is_main:
             logger.info(f"从 {args.resume_from} 续训: step={global_step} epoch={start_epoch}")
 
@@ -304,9 +200,7 @@ def train(args):
     last_log = started
 
     for epoch in range(start_epoch, args.epochs):
-        sampler.set_epoch(epoch)         # 必须：每个 epoch 重新打乱各 rank 的数据分片
-
-        for batch in loader:
+        for batch_idx, batch in epoch_batches(loader, epoch, start_epoch, resume):
             batch = {k: (v.to(device, non_blocking=True) if torch.is_tensor(v) else v)
                      for k, v in batch.items()}
 
@@ -361,9 +255,9 @@ def train(args):
 
             if args.save_steps > 0 and global_step % args.save_steps == 0:
                 path = os.path.join(args.save_dir, f"step_{global_step}")
-                save_dcp(path, model, optimizer, global_step, epoch,
-                         extra={"train_args": vars(args)},
-                         model_config=model_config)
+                save_checkpoint(path, model, optimizer, scaler, step=global_step, epoch=epoch,
+                                extra=training_progress(args, loader, batch_idx),
+                                model_config=model_config, fsdp=True)
                 if is_main:
                     logger.info(f"已保存 {path}")
 
@@ -375,9 +269,8 @@ def train(args):
         global_step += 1
 
     final_path = os.path.join(args.save_dir, "final")
-    save_dcp(final_path, model, optimizer, global_step, args.epochs,
-             extra={"train_args": vars(args)},
-             model_config=model_config)
+    save_checkpoint(final_path, model, optimizer, scaler, step=global_step, epoch=args.epochs,
+                    extra=training_progress(args, loader), model_config=model_config, fsdp=True)
 
     elapsed = time.perf_counter() - started
     if is_main:

@@ -1,7 +1,10 @@
+import json
+import logging
 import math
 import os
 import random
-import logging
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import torch
@@ -181,107 +184,197 @@ def build_model_from_config(config: dict):
     return model
 
 
-def load_model_from_checkpoint(path, device="cpu", map_location="cpu"):
-    """读取 checkpoint -> 按内置 model_config 建模型 -> 加载权重。"""
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"找不到 checkpoint: {path}")
+# ---------------------------------------------------------------------------
+# 单卡和 FSDP2 共用的 checkpoint 目录
+# ---------------------------------------------------------------------------
 
-    state = torch.load(path, map_location=map_location, weights_only=False)
-    if "model" not in state:
-        raise KeyError(f"{path} 里没有 'model' 权重，不是本项目的 checkpoint")
-
-    model_config = state.get("model_config")
-    if not model_config:
-        raise KeyError(
-            f"{path} 里没有 model_config，无法自动重建模型；"
-            "请用当前版本的 save_checkpoint 重新保存 checkpoint")
-    if hasattr(model_config, "to_dict"):
-        model_config = model_config.to_dict()
-
-    model = build_model_from_config(model_config)
-    missing, unexpected = model.load_state_dict(state["model"], strict=False)
-
-    excluded = tuple(state.get("exclude_prefixes") or ())
-    bad = [k for k in missing if not k.startswith(excluded)]
-    if bad:
-        raise RuntimeError(
-            f"加载 {path} 时缺少权重: {bad[:5]}（共 {len(bad)} 个）；"
-            "checkpoint 里的 model_config 和权重对不上")
-    if unexpected:
-        raise RuntimeError(
-            f"加载 {path} 时有多余权重: {unexpected[:5]}（共 {len(unexpected)} 个）")
-
-    model.to(device)
-    model.eval()
-    return model
+_DEFAULT_EXCLUDE = ("vision_encoder.",)
 
 
-def filter_state_dict(model, exclude_prefixes):
-    excluded = tuple(exclude_prefixes)
-    if not excluded:
-        return model.state_dict()
-    return {k: v for k, v in model.state_dict().items()
-            if not k.startswith(excluded)}
+def _get_rng_state(distributed):
+    # NumPy 的 ndarray 转为整数列表，整个文件可用 weights_only=True 读取。
+    name, keys, pos, has_gauss, cached = np.random.get_state()
+    state = {
+        "python": random.getstate(),
+        "numpy": (name, keys.tolist(), pos, has_gauss, cached),
+        "torch": torch.get_rng_state(),
+    }
+    if torch.cuda.is_available():
+        if distributed:
+            state["cuda"] = torch.cuda.get_rng_state()
+        else:
+            state["cuda_all"] = torch.cuda.get_rng_state_all()
+    if torch.backends.mps.is_available():
+        state["mps"] = torch.mps.get_rng_state()
+    return state
+
+
+def _set_rng_state(state):
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch.set_rng_state(state["torch"])
+    if torch.cuda.is_available():
+        if "cuda" in state:
+            torch.cuda.set_rng_state(state["cuda"])
+        for i, rng in enumerate(state.get("cuda_all", [])[:torch.cuda.device_count()]):
+            torch.cuda.set_rng_state(rng, i)
+    if "mps" in state and torch.backends.mps.is_available():
+        torch.mps.set_rng_state(state["mps"])
+
+
+def _write_json(path, data):
+    with path.open("w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def _read_json(path):
+    with path.open(encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _write_checkpoint(folder, config, weights, optim_state, scaler, rng_states, progress):
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=folder.parent, prefix=f".{folder.name}-") as tmp:
+        staging = Path(tmp)
+        _write_json(staging / "config.json", config)
+        _write_json(staging / "trainer_state.json", progress)
+        torch.save(weights, staging / "model.pt")
+        torch.save(rng_states, staging / "rng_state.pt")
+        if optim_state is not None:
+            torch.save(optim_state, staging / "optimizer.pt")
+        if scaler is not None:
+            torch.save(scaler.state_dict(), staging / "scaler.pt")
+
+        if not folder.exists():
+            staging.replace(folder)
+            return
+        # 重用 final/ 时，所有文件写完再替换，保留用户另外放入的文件。
+        for name in ("model.pt", "config.json", "rng_state.pt",
+                     "optimizer.pt", "scaler.pt", "trainer_state.json"):
+            if (staging / name).exists():
+                (staging / name).replace(folder / name)
+            else:
+                (folder / name).unlink(missing_ok=True)
 
 
 def save_checkpoint(path, model, optimizer=None, scaler=None,
                     step=0, epoch=0, extra=None, model_config=None,
-                    exclude_prefixes=("vision_encoder.",)):
-    """保存检查点，同时写入重建模型所需的全部配置。
-
-    - model_config：必填，由训练脚本根据训练参数显式生成
-    - 冻结的视觉塔不进 checkpoint（默认排除 vision_encoder.）：
-      它只读不训，存进去只会让每个 ckpt 白胖几百 MB
-    """
+                    exclude_prefixes=_DEFAULT_EXCLUDE, *, fsdp=False):
+    """每个检查点一个目录。FSDP2 下所有进程参与汇总，只有 rank 0 写文件。"""
     if model_config is None:
         raise ValueError("save_checkpoint 需要显式传入 model_config")
-    if hasattr(model_config, "to_dict"):
-        model_config = model_config.to_dict()
+    config = model_config.to_dict() if hasattr(model_config, "to_dict") else dict(model_config)
+    excluded = tuple(exclude_prefixes)
+    if excluded != _DEFAULT_EXCLUDE or "exclude_prefixes" in config:
+        config["exclude_prefixes"] = excluded
 
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
+    rng = _get_rng_state(fsdp)
+    opts = None
+    if fsdp:
+        from torch.distributed.checkpoint.state_dict import (
+            StateDictOptions, get_model_state_dict,
+        )
+        opts = StateDictOptions(full_state_dict=True, cpu_offload=True)
+        weights = get_model_state_dict(model, options=opts)
+        rng_states = [None] * dist.get_world_size() if dist.get_rank() == 0 else None
+        dist.gather_object(rng, rng_states, dst=0)
+    else:
+        weights = model.state_dict()
+        rng_states = [rng]
 
-    state = {
-        "model": filter_state_dict(model, exclude_prefixes),
-        "model_config": model_config,
-        "step": step,
-        "epoch": epoch,
-        "exclude_prefixes": tuple(exclude_prefixes),
-    }
+    optim_state = None
     if optimizer is not None:
-        state["optimizer"] = optimizer.state_dict()
-    if scaler is not None:
-        state["scaler"] = scaler.state_dict()
-    if extra:
-        state["extra"] = extra
-    tmp = path + ".tmp"
-    torch.save(state, tmp)
-    os.replace(tmp, path)   # 先写临时文件再原子替换，防止 ckpt 写一半被中断
+        # 统一用参数名索引动量，单卡的整数编号无法直接映射到 FSDP2 分片。
+        # 未训练时直接保留空状态，避免 get_optimizer_state_dict 触发一次 step。
+        if optimizer.state:
+            from torch.distributed.checkpoint.state_dict import get_optimizer_state_dict
+            optim_state = get_optimizer_state_dict(model, optimizer, options=opts)
+        else:
+            optim_state = optimizer.state_dict()
+    if not fsdp or dist.get_rank() == 0:
+        weights = {k: v for k, v in weights.items() if not k.startswith(excluded)}
+        progress = {"step": step, "epoch": epoch, "extra": extra,
+                    "has_optimizer": optim_state is not None, "has_scaler": scaler is not None}
+        try:
+            _write_checkpoint(Path(path), config, weights, optim_state, scaler, rng_states, progress)
+        except Exception as exc:
+            if fsdp:
+                dist.broadcast_object_list([str(exc)], src=0)
+            raise
+    if fsdp:
+        # 等待主进程写完，并把磁盘错误传给其他进程，避免它们卡在同步点。
+        error = [None]
+        dist.broadcast_object_list(error, src=0)
+        if error[0] is not None:
+            raise RuntimeError(f"写入 {path} 失败，{error[0]}")
     return path
 
 
-def load_checkpoint(path, model, optimizer=None, scaler=None, map_location="cpu"):
-    """加载检查点，返回 (step, epoch, extra)。
+def load_model_config(path):
+    """独立读取模型配置，无需加载任何张量。"""
+    return _read_json(Path(path) / "config.json")
 
-    需要“只给 ckpt 路径就重建模型”时用 load_model_from_checkpoint。
-    """
-    state = torch.load(path, map_location=map_location, weights_only=False)
-    exclude = tuple(state.get("exclude_prefixes", ()))
-    missing, unexpected = model.load_state_dict(state["model"], strict=False)
-    # 缺的键只能是被刻意排除的冻结权重，其余的说明架构对不上
-    bad = [k for k in missing if not k.startswith(exclude)]
-    if bad:
+
+def load_weights(path, model, map_location="cpu", *, fsdp=False, config=None):
+    """只读模型权重和配置，不修改优化器、训练进度或随机数状态。"""
+    if config is None:
+        config = load_model_config(path)
+    excluded = tuple(config.get("exclude_prefixes", _DEFAULT_EXCLUDE))
+    weights = torch.load(Path(path) / "model.pt", map_location=map_location,
+                         weights_only=True, mmap=fsdp)
+    if fsdp:
+        from torch.distributed.checkpoint.state_dict import StateDictOptions, set_model_state_dict
+        # 分片前检查键名，避免 strict=False 时未加载的分片静默沿用初始值。
+        keys = model.state_dict().keys()
+        missing, unexpected = keys - weights.keys(), weights.keys() - keys
+    else:
+        missing, unexpected = model.load_state_dict(weights, strict=False)
+    bad = [k for k in missing if not k.startswith(excluded)]
+    if bad or unexpected:
         raise RuntimeError(
-            f"加载 {path} 时缺少权重: {bad[:5]}（共 {len(bad)} 个）；"
-            "检查模型结构和 checkpoint 是否同源")
-    if unexpected:
-        raise RuntimeError(
-            f"加载 {path} 时有多余权重: {unexpected[:5]}（共 {len(unexpected)} 个）")
-    if optimizer is not None and "optimizer" in state:
-        optimizer.load_state_dict(state["optimizer"])
-    if scaler is not None and "scaler" in state:
-        scaler.load_state_dict(state["scaler"])
-    return int(state.get("step", 0)), int(state.get("epoch", 0)), state.get("extra")
+            f"加载 {path} 时权重不匹配，缺少 {bad[:5]}，多余 {list(unexpected)[:5]}")
+    if fsdp:
+        set_model_state_dict(model, weights,
+                             options=StateDictOptions(full_state_dict=True, strict=False))
+
+
+def load_model_from_checkpoint(path, device="cpu", map_location="cpu"):
+    """从目录中的 config.json 和 model.pt 重建推理模型。"""
+    config = load_model_config(path)
+    model = build_model_from_config(config)
+    load_weights(path, model, map_location, config=config)
+    return model.to(device).eval()
+
+
+def load_checkpoint(path, model, optimizer=None, scaler=None, map_location="cpu",
+                    *, fsdp=False, restore_rng=True):
+    """恢复训练，返回 (step, epoch, extra)。只初始化权重时使用 load_weights。"""
+    path = Path(path)
+    state = _read_json(path / "trainer_state.json")
+    load_weights(path, model, map_location, fsdp=fsdp)
+    if optimizer is not None and state["has_optimizer"]:
+        saved = torch.load(path / "optimizer.pt", map_location=map_location,
+                           weights_only=True, mmap=fsdp)
+        if fsdp and saved["state"]:
+            from torch.distributed.checkpoint.state_dict import (
+                StateDictOptions, set_optimizer_state_dict,
+            )
+            set_optimizer_state_dict(model, optimizer, saved,
+                                     options=StateDictOptions(full_state_dict=True))
+        else:
+            optimizer.load_state_dict(saved)
+    if scaler is not None and state["has_scaler"]:
+        saved = torch.load(path / "scaler.pt", map_location="cpu", weights_only=True)
+        if saved:
+            scaler.load_state_dict(saved)
+    if restore_rng:
+        states = torch.load(path / "rng_state.pt", map_location="cpu", weights_only=True)
+        rank = dist.get_rank() if fsdp else 0
+        # 增加卡数时，新增 rank 保留 setup_seed 设定的独立随机序列。
+        if rank < len(states):
+            _set_rng_state(states[rank])
+    return int(state["step"]), int(state["epoch"]), state["extra"]
 
 
 def count_parameters(model) -> tuple[int, int]:
