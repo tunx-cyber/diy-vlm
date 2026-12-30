@@ -81,16 +81,13 @@ class ChatDatasetBase(Dataset):
         if len(ids) > self.max_len:
             raise ValueError(
                 f"样本长度({len(ids)})超过 max_len({self.max_len})：encode_text 应该已经截断过")
-        n_pad = self.max_len - len(ids)
-        input_ids = torch.tensor(ids + [self.pad_token_id] * n_pad, dtype=torch.long)
-        labels = torch.tensor(labels + [-100] * n_pad, dtype=torch.long)
-        attention_mask = torch.tensor(
-            [1] * len(ids) + [0] * n_pad, dtype=torch.long)
+        # 这里不 padding，交给 collate_fn 按 batch 内最长样本动态补齐，省掉大量无用的 pad 计算。
         return {
-            "input_ids": input_ids,
-            "labels": labels,      # model 内部会自己往后 shift 一个 token
-            "attention_mask": attention_mask,
+            "input_ids": torch.tensor(ids, dtype=torch.long),
+            "labels": torch.tensor(labels, dtype=torch.long),  # model 内部会自己往后 shift 一个 token
+            "attention_mask": torch.ones(len(ids), dtype=torch.long),
             "pixel_values": pixel_values,
+            "pad_token_id": self.pad_token_id,
         }
 
     def __getitem__(self, index):
@@ -164,15 +161,26 @@ class SFTDataset(ChatDatasetBase):
 
 
 def collate_fn(batch: list) -> dict:
-    """把 batch 里的图片拼成 [sum_images, 3, H, W]。
+    """动态 padding 到 batch 内最长样本，并把图片拼成 [sum_images, 3, H, W]。
 
-    拼的顺序 == 样本顺序，和 input_ids 里 <|image_pad|> 的展平顺序一致，
+    拼图的顺序 == 样本顺序，和 input_ids 里 <|image_pad|> 的展平顺序一致，
     所以模型侧一次索引赋值就能全部填上，不用逐样本循环。
     """
+    pad_token_id = batch[0]["pad_token_id"]
+    max_len = max(b["input_ids"].size(0) for b in batch)
+    bsz = len(batch)
+    input_ids = torch.full((bsz, max_len), pad_token_id, dtype=torch.long)
+    labels = torch.full((bsz, max_len), -100, dtype=torch.long)
+    attention_mask = torch.zeros((bsz, max_len), dtype=torch.long)
+    for i, b in enumerate(batch):
+        n = b["input_ids"].size(0)
+        input_ids[i, :n] = b["input_ids"]
+        labels[i, :n] = b["labels"]
+        attention_mask[i, :n] = b["attention_mask"]
     pixel_values = [b["pixel_values"] for b in batch if b["pixel_values"] is not None]
     return {
-        "input_ids": torch.stack([b["input_ids"] for b in batch]),
-        "labels": torch.stack([b["labels"] for b in batch]),
-        "attention_mask": torch.stack([b["attention_mask"] for b in batch]),
+        "input_ids": input_ids,
+        "labels": labels,
+        "attention_mask": attention_mask,
         "pixel_values": torch.cat(pixel_values, dim=0) if pixel_values else None,
     }
