@@ -134,10 +134,43 @@ def normalize_vision_path(path):
     return path
 
 
+_MODEL_DTYPE_MAP = {
+    "bf16": torch.bfloat16,
+    "bfloat16": torch.bfloat16,
+    "fp16": torch.float16,
+    "float16": torch.float16,
+    "half": torch.float16,
+    "fp32": torch.float32,
+    "float32": torch.float32,
+    "float": torch.float32,
+    "torch.bfloat16": torch.bfloat16,
+    "torch.float16": torch.float16,
+    "torch.float32": torch.float32,
+}
+
+
+def resolve_model_dtype(dtype):
+    """把配置里的 dtype 字符串（bf16/fp16/fp32/auto 等）转成 torch.dtype。
+
+    返回 None 表示不转换（auto / None / 空字符串）。
+    """
+    if dtype is None or isinstance(dtype, torch.dtype):
+        return dtype
+    name = str(dtype).strip().lower()
+    if name in ("", "auto"):
+        return None
+    if name not in _MODEL_DTYPE_MAP:
+        raise ValueError(
+            f"不支持的模型 dtype: {dtype!r}，可选: bf16 / fp16 / fp32 / auto")
+    return _MODEL_DTYPE_MAP[name]
+
+
 def build_model_from_config(config: dict):
     """只凭 checkpoint 里的 model_config 重建 TextModel / VisionModel。
 
     config 既可以是 dict，也可以是 model.config.ModelConfig。
+    若配置里有 dtype（bf16/fp16/fp32），会把模型权重转换成对应数据类型；
+    dtype 为 auto/None 时保持默认精度。
     """
     from model.model import TextModel, VisionModel
 
@@ -178,6 +211,10 @@ def build_model_from_config(config: dict):
     else:
         model = TextModel(**common)
         model.image_config = None
+
+    target_dtype = resolve_model_dtype(cfg.get("dtype"))
+    if target_dtype is not None:
+        model = model.to(dtype=target_dtype)
 
     # 方便调用方直接拿到这份配置 / 做后续保存
     model.model_config = dict(cfg)

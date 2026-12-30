@@ -37,10 +37,10 @@ from train.utils import (CONFIG_VERSION, build_model_from_config, count_paramete
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="预训练 / SFT（纯 PyTorch 训练循环）")
     # 数据
-    parser.add_argument("--data-path", default="fineweb.jsonl", help="jsonl 数据集路径")
+    parser.add_argument("--data-path", default="data.jsonl", help="jsonl 数据集路径")
     parser.add_argument("--train-type", default="pretrain", choices=("pretrain", "sft"))
-    parser.add_argument("--max-len", type=int, default=2048, help="单条样本最大 token 数")
-    parser.add_argument("--num-workers", type=int, default=0, help="DataLoader 进程数")
+    parser.add_argument("--max-len", type=int, default=4096, help="单条样本最大 token 数")
+    parser.add_argument("--num-workers", type=int, default=2, help="DataLoader 进程数")
     # batch / 训练
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=32, help="每张卡的 micro-batch")
@@ -51,7 +51,7 @@ def parse_args(argv=None):
     parser.add_argument("--warmup-steps", type=int, default=16)
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--max-norm", type=float, default=1.0, help="梯度裁剪阈值")
-    parser.add_argument("--dtype", default="auto", choices=("auto", "bf16", "fp16", "fp32"))
+    parser.add_argument("--dtype", default="bf16", choices=("bf16", "fp16", "fp32"))
     parser.add_argument("--device", default="auto", help="auto/cuda/cpu/mps")
     parser.add_argument("--seed", type=int, default=42)
     # 日志 / 存档
@@ -66,11 +66,11 @@ def parse_args(argv=None):
     # 模型结构
     parser.add_argument("--model-type", default="text", choices=("text", "vision"))
     parser.add_argument("--vision-model-path", default="google/siglip2-base-patch32-256")
-    parser.add_argument("--layers", type=int, default=8)
-    parser.add_argument("--hidden-dim", type=int, default=768)
-    parser.add_argument("--kv-heads", type=int, default=4)
-    parser.add_argument("--attn-heads", type=int, default=8)
-    parser.add_argument("--intermediate-dim", type=int, default=768 * 8 // 3)
+    parser.add_argument("--layers", type=int, default=20)
+    parser.add_argument("--hidden-dim", type=int, default=2048)
+    parser.add_argument("--kv-heads", type=int, default=8)
+    parser.add_argument("--attn-heads", type=int, default=16)
+    parser.add_argument("--intermediate-dim", type=int, default=6144)
     parser.add_argument("--max-position-embeddings", type=int, default=32 * 1024)
     parser.add_argument("--rope-base", type=float, default=1e6)
     return parser.parse_args(argv)
@@ -87,6 +87,7 @@ def build_model_config(args) -> dict:
         intermediate_dim=args.intermediate_dim,
         max_position_embeddings=args.max_position_embeddings,
         rope_base=args.rope_base,
+        dtype=args.dtype
     ).to_dict()
     config["config_version"] = CONFIG_VERSION
     config["model_type"] = args.model_type
@@ -218,8 +219,11 @@ def train(args):
 
     for epoch in range(start_epoch, args.epochs):
         for batch_idx, batch in epoch_batches(loader, epoch, start_epoch, resume):
-            batch = {k: (v.to(device, non_blocking=True) if torch.is_tensor(v) else v)
-                     for k, v in batch.items()}
+            batch = {
+                k: (v.to(device, non_blocking=True) if torch.is_tensor(v) else v) 
+                    for k, v in batch.items()
+                    if k != "attention_mask"
+                }
 
             with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
                 outputs = model(**batch)
@@ -248,7 +252,7 @@ def train(args):
             if args.log_steps > 0 and global_step % args.log_steps == 0:
                 now = time.perf_counter()
                 window = now - last_log
-                tokens = args.batch_size * args.accumulation_steps * args.max_len
+                tokens = args.batch_size * args.accumulation_steps * args.max_len * args.log_steps
                 logger.info(f"step {global_step}/{total_steps} | "
                       f"loss {mean_loss:.4f} | lr {last_lr:.2e} | "
                       f"grad_norm {last_grad_norm:.3f} | "

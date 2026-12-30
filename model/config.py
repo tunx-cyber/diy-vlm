@@ -17,6 +17,7 @@ class ModelConfig:
     norm_eps: float = 1e-6
     dropout: float = 0.0
     router_aux_loss_coef: float = 5e-4
+    dtype: str = "bf16"
 
     def to_dict(self) -> dict:
         return asdict(self)
